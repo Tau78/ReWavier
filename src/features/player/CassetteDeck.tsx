@@ -28,9 +28,12 @@ import { Waveform } from './Waveform';
  * Faccia 0 cassetta, 1 onda, 2 testo. Lo swipe è solo sulla finestra nera.
  */
 
-const FACE_H = 248;
+/** Black window height — about half the previous deck window. */
+const FACE_H = 124;
 const VB_W = 340;
 const VB_H = 236;
+/** Through mid-reel height; lower reel arc + chassis clipped (mezza cassetta). */
+const VB_VISIBLE_H = 158;
 const R_MIN = 17;
 const R_MAX = 39;
 const MAX_NOTES = 4;
@@ -136,6 +139,18 @@ function makeFrame(width: number, height: number): Frame {
   };
 }
 
+/** Scale and crop: label + reels in frame; bottom of the shell clipped below the well. */
+function makeCassetteFrame(width: number, height: number): Frame {
+  const scale =
+    width > 0 && height > 0 ? Math.min(width / VB_W, height / VB_VISIBLE_H) : 1;
+  const oy = (height - VB_VISIBLE_H * scale) / 2;
+  return {
+    scale,
+    ox: (width - VB_W * scale) / 2,
+    oy,
+  };
+}
+
 function place(frame: Frame, x: number, y: number, w: number, h: number): ViewStyle {
   return {
     position: 'absolute',
@@ -213,15 +228,12 @@ function useReelSpin(isPlaying: boolean, supply: number, takeup: number) {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const target = playingRef.current ? 1 : 0;
-      const k = target ? 5.5 : 2.2;
+      const k = target ? 8 : 4.2;
       coast.current += (target - coast.current) * (1 - Math.exp(-dt * k));
-      if (!playingRef.current && coast.current < 0.004) {
+      if (!playingRef.current && coast.current < 0.002) {
         coast.current = 0;
       }
-      const flutter =
-        1 +
-        (coast.current > 0.02 ? 0.012 * Math.sin(now / 80) + 0.007 * Math.sin(now / 33) : 0);
-      const motion = coast.current * flutter * dt * (180 / Math.PI) * 86;
+      const motion = coast.current * dt * (180 / Math.PI) * 78;
       const radii = radiiRef.current;
       angleL.current += motion / Math.max(radii.supply, 1);
       angleR.current += motion / Math.max(radii.takeup, 1);
@@ -609,9 +621,9 @@ function GlassSheen({ playing }: { playing: boolean }) {
     const loop = Animated.loop(
       Animated.timing(sheen, {
         toValue: 1,
-        duration: 4800,
-        easing: Easing.linear,
-        useNativeDriver: false,
+        duration: 6400,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
       }),
     );
     loop.start();
@@ -658,7 +670,7 @@ function CassetteFace({
   playing: boolean;
   onNote: (ms: number) => void;
 }) {
-  const frame = makeFrame(width, height);
+  const frame = makeCassetteFrame(width, height);
   const radius = (n: number) => n * frame.scale;
   return (
     <View style={styles.cassette}>
