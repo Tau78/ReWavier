@@ -1,0 +1,186 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+index 320062e..8ee994b 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+@@ -32,6 +32,7 @@ import java.util.UUID
+ 
+ private const val PLAYBACK_STATUS_UPDATE = "playbackStatusUpdate"
+ private const val AUDIO_SAMPLE_UPDATE = "audioSampleUpdate"
++private const val REMOTE_COMMAND_UPDATE = "onRemoteCommand"
+ private const val SEEK_JUMP_INTERVAL_MS: Long = 10_000
+ 
+ @UnstableApi
+@@ -122,6 +123,11 @@ class AudioPlayer(
+     }
+   }
+ 
++  /** Used by lock-screen / Bluetooth next·previous·stop (MediaSession). */
++  fun emitRemoteCommand(command: String) {
++    emit(REMOTE_COMMAND_UPDATE, mapOf("command" to command))
++  }
++
+   private fun startUpdating() {
+     updateJob?.cancel()
+     updateJob = flow {
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+index 04486e2..c788f04 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+@@ -19,6 +19,7 @@ import androidx.annotation.OptIn
+ import androidx.core.app.NotificationCompat
+ import androidx.media3.common.Player
+ import androidx.media3.common.util.UnstableApi
++import androidx.media3.common.ForwardingPlayer
+ import androidx.media3.session.CommandButton
+ import androidx.media3.session.MediaSession
+ import androidx.media3.session.MediaSessionService
+@@ -68,6 +69,13 @@ class AudioControlsService : MediaSessionService() {
+       ACTION_SEEK_BACKWARD -> withPlayerOnAppThread { player ->
+         player.seekTo(player.currentPosition - SEEK_INTERVAL_MS)
+       }
++
++      ACTION_NEXT -> currentPlayer?.emitRemoteCommand("next")
++      ACTION_PREVIOUS -> currentPlayer?.emitRemoteCommand("previous")
++      ACTION_STOP -> {
++        currentPlayer?.emitRemoteCommand("stop")
++        withPlayerOnAppThread { it.pause() }
++      }
+     }
+ 
+     // Ensure channel exists and update current notification
+@@ -136,6 +144,14 @@ class AudioControlsService : MediaSessionService() {
+     val session = mediaSession ?: return
+     val customLayout = mutableListOf<CommandButton>()
+ 
++    customLayout.add(
++      CommandButton.Builder(CommandButton.ICON_PREVIOUS)
++        .setDisplayName("Previous")
++        .setEnabled(true)
++        .setSessionCommand(SessionCommand(ACTION_PREVIOUS, Bundle.EMPTY))
++        .build()
++    )
++
+     // Add seek backward button if enabled
+     if (currentOptions?.showSeekBackward == true) {
+       customLayout.add(
+@@ -167,6 +183,14 @@ class AudioControlsService : MediaSessionService() {
+       )
+     }
+ 
++    customLayout.add(
++      CommandButton.Builder(CommandButton.ICON_NEXT)
++        .setDisplayName("Next")
++        .setEnabled(true)
++        .setSessionCommand(SessionCommand(ACTION_NEXT, Bundle.EMPTY))
++        .build()
++    )
++
+     session.setCustomLayout(customLayout)
+   }
+ 
+@@ -222,7 +246,40 @@ class AudioControlsService : MediaSessionService() {
+     if (player != null) {
+       mediaSession?.release()
+ 
+-      val session = MediaSession.Builder(this, player.ref)
++      val sessionPlayer = object : ForwardingPlayer(player.ref) {
++        override fun seekToNext() {
++          player.emitRemoteCommand("next")
++        }
++
++        override fun seekToNextMediaItem() {
++          player.emitRemoteCommand("next")
++        }
++
++        override fun seekToPrevious() {
++          player.emitRemoteCommand("previous")
++        }
++
++        override fun seekToPreviousMediaItem() {
++          player.emitRemoteCommand("previous")
++        }
++
++        override fun stop() {
++          player.emitRemoteCommand("stop")
++          player.ref.pause()
++        }
++
++        override fun getAvailableCommands(): Player.Commands {
++          return super.getAvailableCommands().buildUpon()
++            .add(Player.COMMAND_SEEK_TO_NEXT)
++            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
++            .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
++            .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
++            .add(Player.COMMAND_STOP)
++            .build()
++        }
++      }
++
++      val session = MediaSession.Builder(this, sessionPlayer)
+         .setCallback(AudioMediaSessionCallback())
+         .build()
+ 
+@@ -339,6 +396,9 @@ class AudioControlsService : MediaSessionService() {
+ 
+     const val ACTION_SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
+     const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_REWIND"
++    const val ACTION_NEXT = "expo.modules.audio.action.NEXT"
++    const val ACTION_PREVIOUS = "expo.modules.audio.action.PREVIOUS"
++    const val ACTION_STOP = "expo.modules.audio.action.STOP"
+ 
+     const val SEEK_INTERVAL_MS = 10000L
+ 
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+index 839aaef..d05d2fd 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+@@ -16,25 +16,26 @@ class AudioMediaSessionCallback : MediaSession.Callback {
+     controller: MediaSession.ControllerInfo
+   ): MediaSession.ConnectionResult {
+     try {
+-      // Configure commands - custom layout buttons will be rendered from session
+       return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+         .setAvailablePlayerCommands(
+           MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+-            // Keep seek commands for the seek slider
+             .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+             .add(Player.COMMAND_SEEK_FORWARD)
+             .add(Player.COMMAND_SEEK_BACK)
+-            // Remove track navigation commands
+-            .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+-            .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+-            .remove(Player.COMMAND_SEEK_TO_PREVIOUS)
+-            .remove(Player.COMMAND_SEEK_TO_NEXT)
++            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
++            .add(Player.COMMAND_SEEK_TO_NEXT)
++            .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
++            .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
++            .add(Player.COMMAND_STOP)
+             .build()
+         )
+         .setAvailableSessionCommands(
+           MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+             .add(SessionCommand(AudioControlsService.ACTION_SEEK_BACKWARD, Bundle.EMPTY))
+             .add(SessionCommand(AudioControlsService.ACTION_SEEK_FORWARD, Bundle.EMPTY))
++            .add(SessionCommand(AudioControlsService.ACTION_NEXT, Bundle.EMPTY))
++            .add(SessionCommand(AudioControlsService.ACTION_PREVIOUS, Bundle.EMPTY))
++            .add(SessionCommand(AudioControlsService.ACTION_STOP, Bundle.EMPTY))
+             .build()
+         )
+         .build()
+@@ -56,6 +57,15 @@ class AudioMediaSessionCallback : MediaSession.Callback {
+       AudioControlsService.ACTION_SEEK_BACKWARD -> {
+         session.player.seekTo(session.player.currentPosition - AudioControlsService.SEEK_INTERVAL_MS)
+       }
++      AudioControlsService.ACTION_NEXT -> {
++        session.player.seekToNext()
++      }
++      AudioControlsService.ACTION_PREVIOUS -> {
++        session.player.seekToPrevious()
++      }
++      AudioControlsService.ACTION_STOP -> {
++        session.player.stop()
++      }
+     }
+     return super.onCustomCommand(session, controller, command, args)
+   }
