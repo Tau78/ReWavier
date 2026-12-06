@@ -22,7 +22,8 @@ assert.ok(
 );
 
 const cassette = readFileSync(join(root, 'src/features/player/CassetteDeck.tsx'), 'utf8');
-const reelSpin = cassette.match(/function useReelSpin[\s\S]*?\n  \}, \[spinL, spinR, isPlaying\]\);/)?.[0] ?? '';
+const reelSpin = cassette.match(/function useReelSpin[\s\S]*?\n  \}, \[spinL, spinR\]\);/)?.[0] ?? '';
+assert.ok(reelSpin.length > 0, 'useReelSpin hook not found');
 assert.match(reelSpin, /AppState\.addEventListener\('change'/);
 assert.match(reelSpin, /AppState\.currentState !== 'active'/);
 assert.match(reelSpin, /if \(playingRef\.current \|\| coast\.current > 0\) \{\s*frame = requestAnimationFrame\(tick\);/s);
@@ -31,6 +32,33 @@ assert.doesNotMatch(
   reelSpin,
   /spinL\.setValue\([^)]+\);\s*spinR\.setValue\([^)]+\);\s*frame = requestAnimationFrame\(tick\);/s,
 );
+assert.match(cassette, /function GlassSheen[\s\S]*onAppUiActiveChange/);
+assert.match(cassette, /const animate = playing && uiActive/);
+
+const playerStore = readFileSync(join(root, 'src/store/playerStore.ts'), 'utf8');
+assert.match(playerStore, /function publishPlaybackUi/);
+assert.match(playerStore, /isAppUiActive\(\)/);
+assert.match(
+  playerStore,
+  /AppState\.addEventListener\('change', \(next\) => \{[\s\S]*next !== 'active'/,
+);
+const onEngineFrame =
+  playerStore.match(/function onEngineFrame\(positionMs: number, playing: boolean\) \{[\s\S]*?\n\}/)?.[0] ??
+  '';
+assert.ok(onEngineFrame.length > 0, 'onEngineFrame not found');
+assert.match(onEngineFrame, /publishPlaybackUi\(positionMs, playing\);/);
+assert.doesNotMatch(
+  onEngineFrame,
+  /usePlayerStore\.setState\(\{ positionMs, isPlaying: playing \}\);/,
+);
+
+const waveform = readFileSync(join(root, 'src/features/player/Waveform.tsx'), 'utf8');
+assert.match(waveform, /isAppUiActive\(\)/);
+assert.match(waveform, /stopPlayheadAnim\(\);\s*return;/);
+
+const appUi = readFileSync(join(root, 'src/app/appUiActive.ts'), 'utf8');
+assert.match(appUi, /export function isAppUiActive/);
+assert.match(appUi, /export function onAppUiActiveChange/);
 
 const sketch = readFileSync(join(root, 'src/features/library/RecordSketchScreen.tsx'), 'utf8');
 assert.match(sketch, /applyPlaybackAudioMode/);

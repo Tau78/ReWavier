@@ -1,4 +1,6 @@
-import { Alert, InteractionManager } from 'react-native';
+import { Alert, AppState, InteractionManager } from 'react-native';
+
+import { isAppUiActive } from '../app/appUiActive';
 import { create } from 'zustand';
 
 import { ensurePeaks } from '../audio/extractPeaks';
@@ -1341,6 +1343,27 @@ function skipByWrapped(
   return false;
 }
 
+/**
+ * Throttle Zustand paints while the UI is not on screen. Playback logic in
+ * onEngineFrame still runs; only the meter/cassette/waveform skip 4 Hz updates.
+ */
+function publishPlaybackUi(positionMs: number, playing: boolean): void {
+  if (isAppUiActive()) {
+    usePlayerStore.setState({ positionMs, isPlaying: playing });
+    if (playing) {
+      rememberCurrentPlayback();
+    }
+    return;
+  }
+  const state = usePlayerStore.getState();
+  if (state.isPlaying !== playing) {
+    usePlayerStore.setState({ isPlaying: playing });
+  }
+  if (playing) {
+    rememberCurrentPlayback();
+  }
+}
+
 function onEngineFrame(positionMs: number, playing: boolean) {
   const state = usePlayerStore.getState();
   // During waveform scrub, store positionMs is the source of truth for the UI.
@@ -1370,7 +1393,7 @@ function onEngineFrame(positionMs: number, playing: boolean) {
     aroundUntilMs = null;
     suppressPausePrompt(2500);
     pauseEngines(state);
-    usePlayerStore.setState({ positionMs, isPlaying: false });
+    publishPlaybackUi(positionMs, false);
     return;
   }
 
@@ -1412,7 +1435,7 @@ function onEngineFrame(positionMs: number, playing: boolean) {
           usePlayerStore.setState({ positionMs: hole.endMs });
         }
       }, wait);
-      usePlayerStore.setState({ positionMs, isPlaying: false });
+      publishPlaybackUi(positionMs, false);
       return;
     }
   }
@@ -1430,7 +1453,7 @@ function onEngineFrame(positionMs: number, playing: boolean) {
         lastWrapAt = now;
         engine().seekTo(playRange.startMs);
       }
-      usePlayerStore.setState({ positionMs, isPlaying: true });
+      publishPlaybackUi(positionMs, true);
       return;
     }
   }
@@ -1470,11 +1493,23 @@ function onEngineFrame(positionMs: number, playing: boolean) {
   if (playing || positionMs < fileRange.endMs - 25) {
     lastAdvanceKey = '';
   }
-  usePlayerStore.setState({ positionMs, isPlaying: playing });
-  if (playing) {
-    rememberCurrentPlayback();
-  }
+  publishPlaybackUi(positionMs, playing);
 }
+
+AppState.addEventListener('change', (next) => {
+  if (next !== 'active' || !usingFile) {
+    return;
+  }
+  const state = usePlayerStore.getState();
+  if (!state.track.id) {
+    return;
+  }
+  const positionMs = fileEngine.getPositionMs();
+  const playing = fileEngine.isPlaying();
+  if (positionMs !== state.positionMs || playing !== state.isPlaying) {
+    usePlayerStore.setState({ positionMs, isPlaying: playing });
+  }
+});
 
 mockEngine.subscribe((positionMs, playing) => {
   const state = usePlayerStore.getState();

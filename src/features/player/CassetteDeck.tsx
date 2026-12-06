@@ -16,6 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
+import { isAppUiActive, onAppUiActiveChange } from '../../app/appUiActive';
 import { isMarkerHidden, isPlaceholderMarker } from '../../domain/markers';
 import type { Marker } from '../../domain/models';
 import { usePlayerStore } from '../../store/playerStore';
@@ -272,7 +273,7 @@ function useReelSpin(isPlaying: boolean, supply: number, takeup: number) {
       storedAngleR = angleR.current;
       storedCoast = coast.current;
     };
-  }, [spinL, spinR, isPlaying]);
+  }, [spinL, spinR]);
 
   const rotateL = useMemo(
     () =>
@@ -613,8 +614,11 @@ function CassetteLabel({
 
 function GlassSheen({ playing }: { playing: boolean }) {
   const sheen = useRef(new Animated.Value(0.42)).current;
+  const [uiActive, setUiActive] = useState(() => isAppUiActive());
+  useEffect(() => onAppUiActiveChange(setUiActive), []);
+  const animate = playing && uiActive;
   useEffect(() => {
-    if (!playing) {
+    if (!animate) {
       return;
     }
     sheen.setValue(0);
@@ -628,7 +632,7 @@ function GlassSheen({ playing }: { playing: boolean }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [playing, sheen]);
+  }, [animate, sheen]);
 
   const translateX = sheen.interpolate({
     inputRange: [0, 1],
