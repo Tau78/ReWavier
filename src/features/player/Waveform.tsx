@@ -15,6 +15,7 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 
+import { isAppUiActive } from '../../app/appUiActive';
 import { isMarkerHidden, isPlaceholderMarker, markerColor } from '../../domain/markers';
 import {
   clampTime,
@@ -946,6 +947,10 @@ export function Waveform({ compact = false }: { compact?: boolean } = {}) {
   }, [detailSpan, durationMs]);
 
   useEffect(() => {
+    if (!isAppUiActive()) {
+      stopPlayheadAnim();
+      return;
+    }
     const viewStart = detailViewStartMs;
     // Prefer a tape that covers the visible window; recenter when the view
     // approaches the tape edges (same pad logic as playhead follow).
