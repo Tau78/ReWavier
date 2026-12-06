@@ -28,11 +28,12 @@ import { Waveform } from './Waveform';
  * Faccia 0 cassetta, 1 onda, 2 testo. Lo swipe è solo sulla finestra nera.
  */
 
-/** Black window height; cassette face shows only the top half of the shell. */
+/** Black window height — about half the previous deck window. */
 const FACE_H = 124;
 const VB_W = 340;
 const VB_H = 236;
-const VB_VISIBLE_H = VB_H / 2;
+/** Through mid-reel height; lower reel arc + chassis clipped (mezza cassetta). */
+const VB_VISIBLE_H = 158;
 const R_MIN = 17;
 const R_MAX = 39;
 const MAX_NOTES = 4;
@@ -138,14 +139,15 @@ function makeFrame(width: number, height: number): Frame {
   };
 }
 
-/** Scale to the visible (top) half of the cassette; bottom is clipped in the face well. */
+/** Scale and crop: label + reels in frame; bottom of the shell clipped below the well. */
 function makeCassetteFrame(width: number, height: number): Frame {
   const scale =
     width > 0 && height > 0 ? Math.min(width / VB_W, height / VB_VISIBLE_H) : 1;
+  const oy = (height - VB_VISIBLE_H * scale) / 2;
   return {
     scale,
     ox: (width - VB_W * scale) / 2,
-    oy: (height - VB_VISIBLE_H * scale) / 2,
+    oy,
   };
 }
 
