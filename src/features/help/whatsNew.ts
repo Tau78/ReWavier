@@ -242,6 +242,14 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         title: 'Resta aperta in background',
         body: 'Se metti ReWavier da parte con la cassetta aperta, non si riavvia più da sola dopo qualche minuto.',
       },
+      {
+        title: 'Comandi dall’autoradio',
+        body: 'Mentre ascolti, play, stop, brano avanti e indietro funzionano dal mini player di iOS e dai tasti Bluetooth dell’autoradio.',
+      },
+      {
+        title: 'Cassetta più compatta',
+        body: 'Nel player in basso la cassetta occupa meno spazio: vedi la metà superiore con l’etichetta e le bobine, con movimento più fluido.',
+      },
     ],
   },
 ];
