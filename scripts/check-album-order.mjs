@@ -241,6 +241,8 @@ assert.match(syncSrc, /applyCloudAlbumOrder/);
 assert.match(syncSrc, /buildAlbumOrderFile/);
 assert.match(syncSrc, /await pullAlbumLayout\(albumId\)/);
 assert.match(storeSrc, /shareAlbumLayout/);
+assert.match(storeSrc, /addTracksToAlbum[\s\S]*albumHasCustomOrder\(album\)[\s\S]*shareAlbumLayout/);
+assert.match(syncSrc, /applyCloudAlbumOrder\(albumId, remote\)[\s\S]*flushLibraryPersist/);
 assert.match(storeSrc, /dropAlbumVersion/);
 
 console.log('check-album-order: ok');

@@ -1517,6 +1517,7 @@ export async function pushAlbumOrder(albumId: string): Promise<void> {
   }
   if (remote && shouldApplyRemoteAlbumOrder(live, remote)) {
     useLibraryStore.getState().applyCloudAlbumOrder(albumId, remote);
+    await flushLibraryPersist();
     return;
   }
   if (!shouldPushLocalAlbumOrder(live, remote)) {

@@ -1566,6 +1566,10 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
         };
       }),
     }));
+    const album = get().albums.find((item) => item.id === albumId);
+    if (album && albumHasCustomOrder(album)) {
+      shareAlbumLayout(albumId);
+    }
   },
 
   replaceTrackFile(trackId, fileUri, keepMarkerIds) {
