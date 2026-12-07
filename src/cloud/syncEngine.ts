@@ -58,7 +58,11 @@ import { copyToDownloads, ensureInboxDirectory, inboxDirectory } from '../files/
 import { safeTempFileName } from '../files/fileNames';
 import { writeSidecarToLibrary } from '../files/libraryFiles';
 import { awaitJobOrTimeout, ALBUM_REFRESH_WAIT_SAME_ALBUM_MS } from '../domain/albumRefresh';
-import { drivePeekNewsCount, isDownloadPausedError } from '../domain/collectionDownloadVisual';
+import {
+  drivePeekNewsCount,
+  isDownloadPausedError,
+  trackNeedsFetch,
+} from '../domain/collectionDownloadVisual';
 import { throwIfDownloadPaused, useDownloadProgressStore } from '../store/downloadProgressStore';
 import { flushLibraryPersist, useLibraryStore } from '../store/libraryStore';
 import { refreshPlayingArtwork, usePlayerStore } from '../store/playerStore';
@@ -285,6 +289,77 @@ export async function applyPendingRemoteAudioUpdates(trackIds?: string[]): Promi
   return applied;
 }
 
+async function finishAlbumDriveAudioSync(albumId: string): Promise<void> {
+  await applyPendingRemoteAudioUpdates();
+  await applyQuietAlbumDownloads(albumId);
+}
+
+/** New album rows + pending replaces, without collection progress UI. */
+export async function applyQuietAlbumDownloads(albumId: string): Promise<number> {
+  useDownloadProgressStore.getState().clearPauseRequested();
+  const playingId = usePlayerStore.getState().track.id;
+  const store = useLibraryStore.getState();
+  const candidates = store.tracksIn('album', albumId).filter((track) => {
+    if (track.id === playingId) {
+      return false;
+    }
+    if (store.downloadingIds[track.id] != null) {
+      return false;
+    }
+    return trackNeedsFetch(track);
+  });
+  let applied = 0;
+  for (const track of candidates) {
+    try {
+      useDownloadProgressStore.getState().clearPauseRequested();
+      await store.downloadTrack(track.id, {
+        replace: track.pendingRemoteUpdate === true,
+        quiet: true,
+      });
+      const live = useLibraryStore.getState().getTrack(track.id);
+      if (live && !trackNeedsFetch(live)) {
+        applied += 1;
+      }
+    } catch {
+      // One file must not block the rest.
+    }
+  }
+  return applied;
+}
+
+/**
+ * Import Drive rows for files not yet in the album, then download quietly.
+ * Serialized per album with Aggiorna / peek.
+ */
+export async function autoImportDriveAlbumNews(albumId: string): Promise<void> {
+  if (useDownloadProgressStore.getState().pauseRequested) {
+    return;
+  }
+  const user = useSessionStore.getState().user;
+  if (!user?.onboarded || shouldSkipCloudSync(user)) {
+    return;
+  }
+  if (!(await hasDriveToken())) {
+    return;
+  }
+  await runExclusiveAlbumWork(albumId, async () => {
+    if (!isCloudSyncUserActive(user.id)) {
+      return;
+    }
+    const album = useLibraryStore
+      .getState()
+      .albums.find((item) => item.id === albumId && item.origin === 'drive');
+    if (!album) {
+      return;
+    }
+    await syncOneDriveAlbum(album, user.id, user.authorSlug, { extras: false });
+    await flushLibraryPersist();
+    void runSyncDriveAlbumExtras(albumId).catch(() => undefined);
+  });
+  const after = await peekDriveAlbum(albumId, { autoImportNews: false });
+  useDownloadProgressStore.getState().setDriveNews(albumId, drivePeekNewsCount(after));
+}
+
 function softConfirmMatchingLocalBytes(
   track: { id: string; downloadedAt?: number; downloaded?: boolean; fileUri?: string; remoteHash?: string },
   remote: DriveFile,
@@ -300,8 +375,16 @@ function softConfirmMatchingLocalBytes(
   useLibraryStore.getState().confirmLocalTrackBytes(track.id, at);
 }
 
-/** Elenca Drive: brani nuovi restano da Aggiorna; i byte cambiati si scaricano in background. */
-export async function peekDriveAlbum(albumId: string): Promise<DriveAlbumPeek> {
+type PeekDriveAlbumOptions = {
+  /** False when re-measuring after autoImportDriveAlbumNews (avoids a loop). */
+  autoImportNews?: boolean;
+};
+
+/** Elenca Drive: brani nuovi si importano in background; i byte cambiati si scaricano in background. */
+export async function peekDriveAlbum(
+  albumId: string,
+  options?: PeekDriveAlbumOptions,
+): Promise<DriveAlbumPeek> {
   const empty: DriveAlbumPeek = { newRemoteCount: 0, changedTrackIds: [] };
   const album = useLibraryStore.getState().albums.find((item) => item.id === albumId);
   if (!album || album.origin !== 'drive') {
@@ -391,6 +474,9 @@ export async function peekDriveAlbum(albumId: string): Promise<DriveAlbumPeek> {
   }
   // Band layout (order + version folders) on every open — inherit, never wipe remote.
   await pullAlbumLayout(albumId).catch(() => undefined);
+  if (newRemoteCount > 0 && options?.autoImportNews !== false) {
+    void autoImportDriveAlbumNews(albumId).catch(() => undefined);
+  }
   return { newRemoteCount, changedTrackIds };
 }
 
@@ -727,7 +813,7 @@ async function syncOneDriveAlbum(
     await reconcileAlbumOrderFromChildren(album.id, children);
     store.touchAlbumSync(album.id);
     await refreshAlbumDriveRole(album.id);
-    void applyPendingRemoteAudioUpdates();
+    await finishAlbumDriveAudioSync(album.id);
     return { added, removed, versioned, notesPulled, needsFolderLink: false, aborted: false };
   }
 
@@ -871,7 +957,7 @@ async function syncOneDriveAlbum(
   store.touchAlbumSync(album.id);
   await refreshAlbumDriveRole(album.id);
 
-  void applyPendingRemoteAudioUpdates();
+  await finishAlbumDriveAudioSync(album.id);
 
   return { added, removed, versioned, notesPulled, needsFolderLink: false, aborted: false };
 }

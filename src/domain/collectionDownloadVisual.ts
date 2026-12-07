@@ -34,9 +34,8 @@ export function collectionDownloadGlyph(visual: CollectionDownloadVisual): strin
 }
 
 /**
- * Only brand-new Drive files need the Aggiorna button.
- * Byte replacements (`changedTrackIds`) download in the background — do not ask
- * the user to press anything.
+ * Brand-new Drive files still being imported show ↻ until auto-import finishes.
+ * Byte replacements download in the background — no Aggiorna tap.
  */
 export function drivePeekNewsCount(peek: {
   newRemoteCount: number;

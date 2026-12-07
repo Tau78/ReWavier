@@ -31,7 +31,7 @@ assert.equal(collectionDownloadGlyph('done'), '✓');
 assert.equal(collectionDownloadGlyph('download'), '↓');
 
 function drivePeekNewsCount(peek) {
-  // Only brand-new remotes pulse Aggiorna; replaces download in the background.
+  // Brand-new remotes pulse ↻ while auto-import runs; replaces download in the background.
   return Math.max(0, peek.newRemoteCount);
 }
 

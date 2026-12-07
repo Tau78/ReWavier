@@ -231,8 +231,8 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         body: 'Se carichi un file nuovo su Drive al posto di uno vecchio, il telefono lo scarica da solo in background. Non serve toccare Aggiorna.',
       },
       {
-        title: 'Sostituzioni da Drive',
-        body: 'Metti una 01 o una 06 nuova nella cartella Drive: arriva da sola sul telefono. Aggiorna serve solo se sul Drive c’è un brano che non è ancora in album.',
+        title: 'Brani nuovi da Drive',
+        body: 'Metti un file nuovo nella cartella dell’album: quando apri l’album, la lista e il download partono da soli. Aggiorna resta se serve forzare un controllo.',
       },
       {
         title: 'Cassetta nel player',
