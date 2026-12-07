@@ -250,6 +250,14 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         title: 'Cassetta più compatta',
         body: 'Nel player in basso la cassetta occupa meno spazio: vedi la metà superiore con l’etichetta e le bobine, con movimento più fluido.',
       },
+      {
+        title: 'Comandi dall’autoradio',
+        body: 'Mentre ascolti, play, stop, brano avanti e indietro funzionano dal mini player di iOS e dai tasti Bluetooth dell’autoradio.',
+      },
+      {
+        title: 'Cassetta più compatta',
+        body: 'Nel player in basso la cassetta occupa meno spazio: vedi la metà superiore con l’etichetta e le bobine, con movimento più fluido.',
+      },
     ],
   },
 ];
