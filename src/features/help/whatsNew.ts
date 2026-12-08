@@ -270,6 +270,10 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         title: 'Mix nuovo anche in ascolto',
         body: 'Se su Drive c’è un mix più nuovo, il telefono lo scarica anche mentre stai ascoltando quel brano: non resta più la versione vecchia finché non lo sostituisci a mano.',
       },
+      {
+        title: 'Fine ai file “2” e “3”',
+        body: 'ReWavier riscrive sempre lo stesso nome del brano. All’apertura toglie anche le copie vecchie tipo “brano 2” o “brano 3” e i loro appunti.',
+      },
     ],
   },
 ];

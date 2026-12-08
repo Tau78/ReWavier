@@ -2,8 +2,9 @@ import { File } from 'expo-file-system';
 import * as LegacyFS from 'expo-file-system/legacy';
 
 import { shouldSkipCloudSync } from '../../auth/demoAccount';
-import { scanAudioFolder } from '../../files/audioFolder';
-import { isUniqueAudioFileNameVariant } from '../../files/fileNames';
+import { preferredAudioName, scanAudioFolder } from '../../files/audioFolder';
+import { audioStemFromSidecarName } from '../../files/downloads';
+import { fileExtension, isUniqueAudioFileNameVariant } from '../../files/fileNames';
 import {
   saveLibrarySnapshot,
   sanitizeSnapshot,
@@ -50,14 +51,78 @@ export function listLocalBagFiles(): LocalBagFile[] {
   }
 }
 
-/** Skip "Song 2.mp3" when "Song.mp3" is also present (leftover from uniqueAudioFileName). */
-export function bagFilesWithoutNumberedTwins(files: LocalBagFile[]): LocalBagFile[] {
-  return files.filter(
-    (local) =>
-      !files.some(
-        (other) => other.name !== local.name && isUniqueAudioFileNameVariant(local.name, other.name),
-      ),
-  );
+/** Canonical audio basenames owned by tracks (never "Song 3.ext"). */
+export function claimedCanonicalAudioNames(
+  tracks: Parameters<typeof preferredAudioName>[0][] = useLibraryStore.getState().tracks,
+): string[] {
+  const names = new Set<string>();
+  for (const track of tracks) {
+    const preferred = preferredAudioName(track).trim();
+    if (preferred) {
+      names.add(preferred);
+    }
+  }
+  return [...names];
+}
+
+function asAudioNameForCompare(name: string, wantedExt: string): string | null {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.rewavier.json')) {
+    const stem = audioStemFromSidecarName(name);
+    return stem ? `${stem}${wantedExt}` : null;
+  }
+  return name;
+}
+
+/** True when bag name is a leftover "Song N" audio/sidecar for a claimed Song.ext. */
+export function bagNameIsNumberedTwin(name: string, claimed: string[]): boolean {
+  if (!name || claimed.length === 0) {
+    return false;
+  }
+  for (const want of claimed) {
+    const ext = fileExtension(want) || '.mp3';
+    const asAudio = asAudioNameForCompare(name, ext);
+    if (asAudio && isUniqueAudioFileNameVariant(asAudio, want)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Skip "Song 2.mp3" / "Song 2.*.rewavier.json" leftovers.
+ * Uses track-owned canonical names when provided; also drops twins when the
+ * non-numbered sibling is present in the same file list.
+ */
+export function bagFilesWithoutNumberedTwins(
+  files: LocalBagFile[],
+  claimedCanonicalNames: string[] = [],
+): LocalBagFile[] {
+  const claimed = claimedCanonicalNames.filter(Boolean);
+  return files.filter((local) => {
+    if (claimed.length > 0 && bagNameIsNumberedTwin(local.name, claimed)) {
+      return false;
+    }
+    return !files.some((other) => {
+      if (other.name === local.name) {
+        return false;
+      }
+      if (isUniqueAudioFileNameVariant(local.name, other.name)) {
+        return true;
+      }
+      const otherExt = fileExtension(other.name) || '.mp3';
+      const localAs = asAudioNameForCompare(local.name, otherExt);
+      if (localAs && isUniqueAudioFileNameVariant(localAs, other.name)) {
+        return true;
+      }
+      const localExt = fileExtension(local.name) || '.mp3';
+      const otherAs = asAudioNameForCompare(other.name, localExt);
+      if (otherAs && isUniqueAudioFileNameVariant(local.name, otherAs)) {
+        return true;
+      }
+      return false;
+    });
+  });
 }
 
 export function snapshotFromStore(): LibrarySnapshot {

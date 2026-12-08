@@ -1610,6 +1610,8 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       return;
     }
     const replace = options?.replace === true || track.pendingRemoteUpdate === true;
+    // Known Drive/import name → always write that basename (never "Song 2.mp3").
+    const overwriteCanonical = Boolean(track.sourceFileName?.trim()) || replace;
     if (replace && track.pendingRemoteUpdate !== true && isDownloaded(track)) {
       return;
     }
@@ -1668,12 +1670,10 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
         throw new Error('Questo brano non è ancora arrivato. Riprova.');
       }
       const previousUri = track.fileUri;
-      const fileUri = await copyToDownloads(
-        source,
-        track.id,
-        track.sourceFileName ?? `${track.title}.m4a`,
-        { overwrite: replace },
-      );
+      const canonicalName = track.sourceFileName ?? `${track.title}.m4a`;
+      const fileUri = await copyToDownloads(source, track.id, canonicalName, {
+        overwrite: overwriteCanonical,
+      });
       if (replace) {
         const keepIds = keepMarkerIdsAfterRemoteReplace(
           get().markersByTrackId[trackId] ?? [],
@@ -1751,6 +1751,9 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
             ),
           };
         });
+        if (overwriteCanonical && previousUri && previousUri !== fileUri) {
+          void removeUri(previousUri);
+        }
         const next = get().getTrack(trackId);
         if (next && playableUri(next)) {
           InteractionManager.runAfterInteractions(() => {

@@ -11,6 +11,8 @@ import { audioDirectory } from '../../files/libraryPaths';
 import {
   applyRemoteSnapshot,
   bagFilesWithoutNumberedTwins,
+  bagNameIsNumberedTwin,
+  claimedCanonicalAudioNames,
   importLooseAudioFiles,
   listLocalBagFiles,
   writeSnapshotCopy,
@@ -122,6 +124,7 @@ export async function syncICloudSuitcase(): Promise<SuitcaseResult> {
   const localFiles = listLocalBagFiles();
   const localByName = new Map(localFiles.map((file) => [file.name.toLowerCase(), file]));
   const remoteByName = new Map<string, string>();
+  const claimed = claimedCanonicalAudioNames();
 
   for (const remotePath of remotePaths) {
     const name = fileName(remotePath);
@@ -129,6 +132,10 @@ export async function syncICloudSuitcase(): Promise<SuitcaseResult> {
       continue;
     }
     remoteByName.set(name.toLowerCase(), remotePath);
+    // Never re-download leftover "Song 2/3" twins from iCloud.
+    if (bagNameIsNumberedTwin(name, claimed)) {
+      continue;
+    }
     const local = localByName.get(name.toLowerCase());
     try {
       const pulledFile = await pullRemoteIfChanged(api, remotePath, local, audioDirectory().uri);
@@ -149,7 +156,7 @@ export async function syncICloudSuitcase(): Promise<SuitcaseResult> {
 
   await importLooseAudioFiles();
 
-  for (const local of bagFilesWithoutNumberedTwins(listLocalBagFiles())) {
+  for (const local of bagFilesWithoutNumberedTwins(listLocalBagFiles(), claimedCanonicalAudioNames())) {
     const remotePath = remoteByName.get(local.name.toLowerCase());
     if (remotePath) {
       const remoteSize = icloudFileSize(remotePath);

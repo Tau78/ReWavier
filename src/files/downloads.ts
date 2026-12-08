@@ -65,7 +65,27 @@ function basenameFromUri(uri: string): string {
   return decodeURIComponent(clean.replace(/\/$/, '').split('/').pop() ?? '');
 }
 
-/** Drop leftover "Song 2.mp3" / "Song 2.peaks.json" after overwriting Song.mp3. */
+function audioBasenameStem(fileName: string): string {
+  const ext = fileExtension(fileName);
+  return ext ? fileName.slice(0, -ext.length) : fileName;
+}
+
+/** Map "Song 2.mauro.rewavier.json" → "Song 2" (drop .rewavier.json and optional author slug). */
+export function audioStemFromSidecarName(name: string): string | null {
+  const lower = name.toLowerCase();
+  if (!lower.endsWith('.rewavier.json')) {
+    return null;
+  }
+  const withoutSuffix = name.slice(0, -'.rewavier.json'.length);
+  const parts = withoutSuffix.split('.');
+  const maybeSlug = parts.length >= 2 ? parts[parts.length - 1]! : '';
+  if (parts.length >= 2 && /^[a-z0-9_-]+$/i.test(maybeSlug)) {
+    return parts.slice(0, -1).join('.');
+  }
+  return withoutSuffix;
+}
+
+/** Drop leftover "Song 2.mp3" / peaks / "Song 2.*.rewavier.json" after overwriting Song.mp3. */
 export async function removeNumberedAudioVariants(
   wantedFileName: string,
   keepName: string,
@@ -83,17 +103,27 @@ export async function removeNumberedAudioVariants(
   const keep = safeDisplayFileName(keepName);
   const wanted = safeDisplayFileName(wantedFileName);
   const wantedExt = fileExtension(wanted) || '.mp3';
+  const keepStem = audioBasenameStem(keep);
   for (const entry of entries) {
     const name = safeDisplayFileName(basenameFromUri(entry.uri));
     if (!name || name === keep) {
       continue;
     }
-    const shouldRemove = isPeaksCacheName(name)
-      ? isUniqueAudioFileNameVariant(
-          `${name.slice(0, -'.peaks.json'.length)}${wantedExt}`,
-          wanted,
-        )
-      : isUniqueAudioFileNameVariant(name, wanted);
+    let shouldRemove = false;
+    if (isPeaksCacheName(name)) {
+      shouldRemove = isUniqueAudioFileNameVariant(
+        `${name.slice(0, -'.peaks.json'.length)}${wantedExt}`,
+        wanted,
+      );
+    } else if (name.toLowerCase().endsWith('.rewavier.json')) {
+      const audioStem = audioStemFromSidecarName(name);
+      if (!audioStem || audioStem === keepStem) {
+        continue;
+      }
+      shouldRemove = isUniqueAudioFileNameVariant(`${audioStem}${wantedExt}`, wanted);
+    } else {
+      shouldRemove = isUniqueAudioFileNameVariant(name, wanted);
+    }
     if (!shouldRemove) {
       continue;
     }

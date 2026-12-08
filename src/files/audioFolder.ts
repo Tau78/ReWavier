@@ -3,11 +3,16 @@ import * as LegacyFS from 'expo-file-system/legacy';
 
 import { createId } from '../domain/library';
 import { isAudioName } from '../domain/audioFormats';
-import { parseSidecar, sidecarNameForAudio, titleFromFileName } from '../domain/sidecar';
+import {
+  parseSidecar,
+  sidecarNameForAudio,
+  sourceFileNameFromTitle,
+  titleFromFileName,
+} from '../domain/sidecar';
 import type { Marker, Track } from '../domain/models';
 import type { LyricAnnotation } from '../domain/lyrics';
-import { uniqueAudioFileName } from './downloads';
-import { decodeOverEncodedName } from './fileNames';
+import { copyToDownloads, removeNumberedAudioVariants } from './downloads';
+import { decodeOverEncodedName, isUniqueAudioFileNameVariant, safeDisplayFileName } from './fileNames';
 import { audioRelativePrefix } from './libraryOwner';
 import { ensureDirAsync, pathExistsAsync } from './fsSafe';
 import { audioDirectory, downloadsDirectory, inboxDirectory, libraryDirectory } from './libraryPaths';
@@ -58,35 +63,54 @@ async function writeReadme(): Promise<void> {
   }
 }
 
+/** Prefer title-based name when sourceFileName was poisoned to "Song 3.ext". */
+export function preferredAudioName(
+  track: Pick<Track, 'id' | 'title' | 'sourceFileName' | 'fileUri' | 'inboxUri'>,
+  sourceHint?: string,
+): string {
+  const fromUri = stripLegacyPrefix(
+    basename(sourceHint || track.fileUri || track.inboxUri || '') || '',
+    track.id,
+  );
+  const fromSource = track.sourceFileName?.trim();
+  const fromTitle = sourceFileNameFromTitle(track.title, fromSource || fromUri || undefined);
+  if (fromSource && isUniqueAudioFileNameVariant(fromSource, fromTitle)) {
+    return stripLegacyPrefix(fromTitle, track.id);
+  }
+  if (fromSource) {
+    return stripLegacyPrefix(fromSource, track.id);
+  }
+  return stripLegacyPrefix(fromUri || fromTitle, track.id);
+}
+
 async function moveIntoAudio(fromStored: string, preferredName: string): Promise<string | undefined> {
   const from = resolveLibraryUri(fromStored);
   if (!from) {
     return undefined;
   }
   const already = persistLibraryUri(from);
+  const canonical = safeDisplayFileName(preferredName);
   if (already?.startsWith('Audio/') && new File(from).exists) {
-    return already;
-  }
-  const name = uniqueAudioFileName(preferredName);
-  const dest = new File(audioDirectory(), name);
-  try {
-    const source = new File(from);
-    if (!source.exists) {
+    const currentName = basename(already);
+    // Already in Audio under the canonical name — keep.
+    if (currentName === canonical || !canonical) {
       return already;
     }
-    if (dest.exists) {
-      dest.delete();
+    // Numbered twin in Audio → rewrite onto the canonical basename.
+    if (isUniqueAudioFileNameVariant(currentName, canonical)) {
+      try {
+        return await copyToDownloads(from, 'migrate', preferredName, { overwrite: true });
+      } catch {
+        return already;
+      }
     }
-    try {
-      source.move(dest);
-    } catch {
-      source.copy(dest);
-      source.delete();
-    }
+  }
+  // Track-owned preferred name → overwrite that basename (never "Song 2").
+  try {
+    return await copyToDownloads(from, 'migrate', preferredName, { overwrite: true });
   } catch {
     return already;
   }
-  return persistLibraryUri(dest.uri) ?? `${audioRelativePrefix()}/${name}`;
 }
 
 async function migrateLooseFiles(dir: ReturnType<typeof downloadsDirectory>, prefix: 'downloads' | 'inbox') {
@@ -112,25 +136,33 @@ export async function migrateTracksToAudioFolder(tracks: Track[]): Promise<Track
   for (const track of tracks) {
     const source = track.fileUri || track.inboxUri;
     if (!source) {
-      next.push(track);
+      const preferred = preferredAudioName(track);
+      next.push(preferred !== track.sourceFileName ? { ...track, sourceFileName: preferred || track.sourceFileName } : track);
       continue;
     }
-    const preferred = stripLegacyPrefix(
-      track.sourceFileName || basename(source) || `${track.title}.m4a`,
-      track.id,
-    );
+    const preferred = preferredAudioName(track, source);
     const fileUri = await moveIntoAudio(source, preferred);
     next.push({
       ...track,
       fileUri,
       inboxUri: fileUri ? undefined : track.inboxUri,
       downloaded: Boolean(fileUri) || track.downloaded,
-      sourceFileName: fileUri ? basename(fileUri) : track.sourceFileName,
+      // Always store the logical name — never "Song 2.mp3".
+      sourceFileName: preferred,
     });
   }
   await migrateLooseFiles(downloadsDirectory(), 'downloads');
   await migrateLooseFiles(inboxDirectory(), 'inbox');
   await migrateSidecars();
+  // One-shot disk cleanup: drop leftover "Song 2/3" audio + sidecars for owned names.
+  for (const track of next) {
+    const wanted = track.sourceFileName?.trim();
+    if (!wanted) {
+      continue;
+    }
+    const keep = safeDisplayFileName(wanted);
+    void removeNumberedAudioVariants(wanted, keep);
+  }
   return next;
 }
 
@@ -181,6 +213,16 @@ function claimedNames(tracks: Track[], extra: string[] = []): Set<string> {
   return names;
 }
 
+/** True when `name` is a leftover "Song N.ext" for a track that already owns Song.ext. */
+function isNumberedTwinOfClaimed(name: string, claimed: Set<string>): boolean {
+  for (const owned of claimed) {
+    if (isUniqueAudioFileNameVariant(name, owned)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function scanAudioFolder(
   tracks: Track[],
   extraClaimed: string[] = [],
@@ -197,7 +239,7 @@ export async function scanAudioFolder(
   }
 
   for (const name of names) {
-    if (!isAudioName(name) || claimed.has(name)) {
+    if (!isAudioName(name) || claimed.has(name) || isNumberedTwinOfClaimed(name, claimed)) {
       continue;
     }
     let markers: Marker[] = [];
@@ -260,9 +302,13 @@ export async function scanAudioFolder(
 }
 
 export function sidecarPathForTrack(track: Track, authorSlug?: string): string {
-  const stored = persistLibraryUri(track.fileUri);
-  const audioName = stored?.startsWith('Audio/')
-    ? basename(stored)
-    : track.sourceFileName ?? `${track.title}.m4a`;
+  // Always key notes on the logical audio name — never on a "Song 2.mp3" fileUri twin.
+  const fromSource = track.sourceFileName?.trim();
+  const fromUri = persistLibraryUri(track.fileUri);
+  const uriBase = fromUri?.startsWith('Audio/') ? basename(fromUri) : undefined;
+  const audioName =
+    fromSource ||
+    (uriBase && !isUniqueAudioFileNameVariant(uriBase, fromSource || uriBase) ? uriBase : undefined) ||
+    `${track.title}.m4a`;
   return sidecarNameForAudio(audioName, authorSlug);
 }

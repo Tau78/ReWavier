@@ -57,13 +57,69 @@ function isUniqueAudioFileNameVariant(diskName, wantedName) {
   return new RegExp(`^${escapeRegExp(base)} [0-9]+$`).test(diskBase);
 }
 
-function bagFilesWithoutNumberedTwins(files) {
-  return files.filter(
-    (local) =>
-      !files.some(
-        (other) => other.name !== local.name && isUniqueAudioFileNameVariant(local.name, other.name),
-      ),
-  );
+function audioStemFromSidecarName(name) {
+  const lower = name.toLowerCase();
+  if (!lower.endsWith('.rewavier.json')) {
+    return null;
+  }
+  const withoutSuffix = name.slice(0, -'.rewavier.json'.length);
+  const parts = withoutSuffix.split('.');
+  const maybeSlug = parts.length >= 2 ? parts[parts.length - 1] : '';
+  if (parts.length >= 2 && /^[a-z0-9_-]+$/i.test(maybeSlug)) {
+    return parts.slice(0, -1).join('.');
+  }
+  return withoutSuffix;
+}
+
+function asAudioNameForCompare(name, wantedExt) {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.rewavier.json')) {
+    const stem = audioStemFromSidecarName(name);
+    return stem ? `${stem}${wantedExt}` : null;
+  }
+  return name;
+}
+
+function bagNameIsNumberedTwin(name, claimed) {
+  if (!name || claimed.length === 0) {
+    return false;
+  }
+  for (const want of claimed) {
+    const ext = fileExtension(want) || '.mp3';
+    const asAudio = asAudioNameForCompare(name, ext);
+    if (asAudio && isUniqueAudioFileNameVariant(asAudio, want)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function bagFilesWithoutNumberedTwins(files, claimedCanonicalNames = []) {
+  const claimed = claimedCanonicalNames.filter(Boolean);
+  return files.filter((local) => {
+    if (claimed.length > 0 && bagNameIsNumberedTwin(local.name, claimed)) {
+      return false;
+    }
+    return !files.some((other) => {
+      if (other.name === local.name) {
+        return false;
+      }
+      if (isUniqueAudioFileNameVariant(local.name, other.name)) {
+        return true;
+      }
+      const otherExt = fileExtension(other.name) || '.mp3';
+      const localAs = asAudioNameForCompare(local.name, otherExt);
+      if (localAs && isUniqueAudioFileNameVariant(localAs, other.name)) {
+        return true;
+      }
+      const localExt = fileExtension(local.name) || '.mp3';
+      const otherAs = asAudioNameForCompare(other.name, localExt);
+      if (otherAs && isUniqueAudioFileNameVariant(local.name, otherAs)) {
+        return true;
+      }
+      return false;
+    });
+  });
 }
 
 assert.equal(isPeaksCacheName('Song 2.peaks.json'), true);
@@ -84,4 +140,27 @@ assert.deepEqual(
   ['05. First Ripples 2.mp3', '09. Room Pt.2.mp3'],
 );
 
+const room =
+  '03. (5125) Room Pt.1 (Echoes from the Void · rock)';
+const claimedOnlyTwins = bagFilesWithoutNumberedTwins(
+  [
+    { name: `${room} 3.mp3` },
+    { name: `${room} 3.mauroandreoni.rewavier.json` },
+    { name: `${room} 2.mauroandreoni.rewavier.json` },
+  ],
+  [`${room}.mp3`],
+);
+assert.deepEqual(claimedOnlyTwins.map((file) => file.name), []);
+
+assert.equal(
+  audioStemFromSidecarName('03. Room 3.mauroandreoni.rewavier.json'),
+  '03. Room 3',
+);
+assert.equal(isUniqueAudioFileNameVariant('03. Room 3.mp3', '03. Room.mp3'), true);
+assert.equal(
+  bagNameIsNumberedTwin('03. Room 3.mauroandreoni.rewavier.json', ['03. Room.mp3']),
+  true,
+);
+
 console.log('ok bag skips peaks and numbered twins when canonical exists');
+console.log('ok claimed canonical names drop lone Song 2/3 audio and sidecars');
