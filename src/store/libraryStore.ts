@@ -784,19 +784,16 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
   },
 
   confirmLocalTrackBytes(trackId, downloadedAt) {
+    // Only fill a missing downloadedAt. Never clear pendingRemoteUpdate here —
+    // that used to mark wrong local bytes as "current" without a Drive re-fetch.
     set((state) => ({
       tracks: state.tracks.map((track) => {
-        if (track.id !== trackId) {
+        if (track.id !== trackId || track.downloadedAt != null) {
           return track;
         }
         return {
           ...track,
-          downloadedAt: track.downloadedAt ?? downloadedAt,
-          pendingRemoteUpdate: undefined,
-          pendingRemoteHash: undefined,
-          pendingRemoteSize: undefined,
-          pendingRemoteModifiedAt: undefined,
-          pendingHideMarkerIds: undefined,
+          downloadedAt,
         };
       }),
     }));
@@ -1621,10 +1618,25 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     }
     // Only unload when swapping the file. Background / first-time cache must not
     // kill playback started by openTrack (streaming continues until next load).
-    // If this track is current, release it so the new bytes can load (do not keep old audio).
+    // If this track is current, release without skipping to the next queue item —
+    // then reload the same track after bytes land (Drive correct / local stale).
+    let resumeAfterReplace:
+      | { queueIds: string[]; positionMs: number; wasPlaying: boolean; resumeKey: string | null }
+      | undefined;
     if (replace) {
-      const { releaseTrackFromPlayer } = await import('./playerStore');
-      await releaseTrackFromPlayer(trackId);
+      const { releaseTrackFromPlayer, usePlayerStore } = await import('./playerStore');
+      const player = usePlayerStore.getState();
+      if (player.track.id === trackId) {
+        resumeAfterReplace = {
+          queueIds: player.queueIds,
+          positionMs: player.positionMs,
+          wasPlaying: player.isPlaying,
+          resumeKey: player.resumeKey,
+        };
+        await releaseTrackFromPlayer(trackId, { advanceQueue: false });
+      } else {
+        await releaseTrackFromPlayer(trackId);
+      }
     }
     const progress = useDownloadProgressStore.getState();
     const quiet = options?.quiet === true;
@@ -1695,6 +1707,15 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
         }
         const next = get().getTrack(trackId);
         if (next && playableUri(next)) {
+          if (resumeAfterReplace) {
+            const markers = get().markersByTrackId[trackId] ?? [];
+            const { usePlayerStore } = await import('./playerStore');
+            usePlayerStore.getState().loadTrack(next, markers, resumeAfterReplace.queueIds, {
+              autoPlay: resumeAfterReplace.wasPlaying,
+              startAtMs: resumeAfterReplace.positionMs,
+              resumeKey: resumeAfterReplace.resumeKey ?? undefined,
+            });
+          }
           InteractionManager.runAfterInteractions(() => {
             void import('../audio/extractPeaks')
               .then((mod) => mod.ensurePeaks(next))

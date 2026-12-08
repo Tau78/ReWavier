@@ -117,11 +117,13 @@ export function ReplaceFileScreen() {
         try {
           driveOk = await pushTrackToSharedAlbum(track.id, albumId);
         } catch (error) {
+          const detail =
+            error instanceof Error
+              ? error.message
+              : 'Su Drive non è ancora arrivato.';
           Alert.alert(
             'Sul telefono sì, su Drive no',
-            error instanceof Error
-              ? `${error.message} Il file nuovo resta sul telefono; riprova quando la rete è ok.`
-              : 'Il file nuovo resta sul telefono; su Drive non è ancora arrivato.',
+            `${detail} Il mix nuovo resta sul telefono. Se su Drive è già quello giusto, va bene così; altrimenti ricollega Google e riprova.`,
           );
           navigation.goBack();
           return;

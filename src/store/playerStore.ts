@@ -348,13 +348,17 @@ export async function unloadPlayerForSessionEnd(): Promise<void> {
  * still playable, jump there; otherwise clear the player so the dock does not
  * keep a dead file open.
  */
-export async function releaseTrackFromPlayer(trackId: string): Promise<void> {
+export async function releaseTrackFromPlayer(
+  trackId: string,
+  options?: { advanceQueue?: boolean },
+): Promise<void> {
   const player = usePlayerStore.getState();
   if (player.track.id !== trackId) {
     return;
   }
   const wasPlaying = player.isPlaying;
   const queueIds = player.queueIds;
+  const advanceQueue = options?.advanceQueue !== false;
   resetPlayerRuntime();
   // Drop queued loads so a replace cannot leave a stale loadChain holding the engine.
   loadChain = Promise.resolve();
@@ -373,6 +377,11 @@ export async function releaseTrackFromPlayer(trackId: string): Promise<void> {
     loadState: 'idle',
     resumeKey: null,
   });
+
+  if (!advanceQueue) {
+    // Caller will reload the same track after a Drive byte replace.
+    return;
+  }
 
   for (const nextId of queueIds) {
     if (nextId === trackId || isTrackDownloadBlocked(nextId)) {

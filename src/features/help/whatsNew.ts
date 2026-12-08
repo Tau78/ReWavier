@@ -266,6 +266,10 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         title: 'Niente copie “2”',
         body: 'Quando aggiorni un brano, ReWavier sostituisce lo stesso file: non crea più doppioni tipo “brano 2”. I file dell’onda restano solo sul telefono.',
       },
+      {
+        title: 'Mix nuovo anche in ascolto',
+        body: 'Se su Drive c’è un mix più nuovo, il telefono lo scarica anche mentre stai ascoltando quel brano: non resta più la versione vecchia finché non lo sostituisci a mano.',
+      },
     ],
   },
 ];

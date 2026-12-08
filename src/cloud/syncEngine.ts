@@ -252,21 +252,20 @@ export type DriveAlbumPeek = {
   changedTrackIds: string[];
 };
 
-/** Newer Drive bytes: download in background. Skip the track currently playing. */
+/**
+ * Newer Drive bytes: download in background.
+ * Also replaces the track currently playing (release without skipping ahead, then reload).
+ */
 export async function applyPendingRemoteAudioUpdates(trackIds?: string[]): Promise<number> {
   // A cancelled Aggiorna can leave pauseRequested stuck; background replace must not stall.
   useDownloadProgressStore.getState().clearPauseRequested();
   const store = useLibraryStore.getState();
-  const playingId = usePlayerStore.getState().track.id;
   const wanted = trackIds ? new Set(trackIds) : null;
   const candidates = store.tracks.filter((track) => {
     if (track.pendingRemoteUpdate !== true) {
       return false;
     }
     if (wanted && !wanted.has(track.id)) {
-      return false;
-    }
-    if (track.id === playingId) {
       return false;
     }
     if (store.downloadingIds[track.id] != null) {
@@ -360,10 +359,29 @@ export async function autoImportDriveAlbumNews(albumId: string): Promise<void> {
   useDownloadProgressStore.getState().setDriveNews(albumId, drivePeekNewsCount(after));
 }
 
+/**
+ * Stamp downloadedAt when Drive meta already matches and we only lacked the timestamp.
+ * Never clear a real pendingRemoteUpdate without a download — that left wrong local audio
+ * looking "current" while Drive had the right mix.
+ */
 function softConfirmMatchingLocalBytes(
-  track: { id: string; downloadedAt?: number; downloaded?: boolean; fileUri?: string; remoteHash?: string },
+  track: {
+    id: string;
+    downloadedAt?: number;
+    downloaded?: boolean;
+    fileUri?: string;
+    remoteHash?: string;
+    pendingRemoteUpdate?: boolean;
+    pendingRemoteHash?: string;
+  },
   remote: DriveFile,
 ): void {
+  if (track.pendingRemoteUpdate === true) {
+    return;
+  }
+  if (track.pendingRemoteHash && remote.md5Checksum && track.pendingRemoteHash !== remote.md5Checksum) {
+    return;
+  }
   const onPhone = track.downloaded === true || Boolean(track.fileUri);
   if (!onPhone) {
     return;
@@ -447,8 +465,10 @@ export async function peekDriveAlbum(
     ) {
       useLibraryStore.getState().markTrackNeedsUpdate(existing.id, metaFrom(remote));
       changedTrackIds.push(existing.id);
-    } else if (existing.pendingRemoteUpdate === true || existing.downloadedAt == null) {
-      // Stale ↻ from an older build, or missing downloadedAt with matching hash — no re-fetch.
+    } else if (existing.pendingRemoteUpdate === true) {
+      // Meta looks equal but ↻ is still set — keep pending and re-download (do not soft-confirm).
+      changedTrackIds.push(existing.id);
+    } else if (existing.downloadedAt == null) {
       softConfirmMatchingLocalBytes(existing, remote);
     }
   }
@@ -765,12 +785,15 @@ async function syncOneDriveAlbum(
           ...(existing.sourceFileName !== remote.name ? { sourceFileName: remote.name } : {}),
         });
       }
-      if (existing.pendingRemoteUpdate === true || existing.downloadedAt == null) {
+      if (existing.pendingRemoteUpdate === true) {
+        // Keep ↻ and download — soft-confirm hid wrong local bytes in the past.
+        versioned += 1;
+      } else if (existing.downloadedAt == null) {
         softConfirmMatchingLocalBytes(existing, remote);
       }
       continue;
     }
-    // Mark, then download in background. Do not swap while this track is playing.
+    // Mark, then download in background (also when this track is playing).
     store.markTrackNeedsUpdate(existing.id, metaFrom(remote));
     versioned += 1;
   }
