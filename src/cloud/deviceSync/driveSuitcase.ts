@@ -9,6 +9,7 @@ import { loadDeviceSyncPrefs, saveDeviceSyncPrefs } from '../../files/deviceSync
 import { audioDirectory } from '../../files/libraryPaths';
 import {
   createDriveFolder,
+  deleteDriveFile,
   downloadDriveFile,
   findChildByName,
   findFolderByName,
@@ -22,6 +23,8 @@ import {
 import {
   applyRemoteSnapshot,
   bagFilesWithoutNumberedTwins,
+  bagNameIsNumberedTwin,
+  claimedCanonicalAudioNames,
   importLooseAudioFiles,
   listLocalBagFiles,
   mimeForBagName,
@@ -151,10 +154,20 @@ export async function syncDriveSuitcase(): Promise<SuitcaseResult> {
   const remoteByName = new Map(remoteFiles.map((file) => [file.name.toLowerCase(), file]));
   const localFiles = listLocalBagFiles();
   const localByName = new Map(localFiles.map((file) => [file.name.toLowerCase(), file]));
+  const claimed = claimedCanonicalAudioNames();
 
   for (const remote of remoteFiles) {
     if (!syncStillForOwner(owner)) {
       return { pushed: 0, pulled, message: '' };
+    }
+    // Never re-download leftover "Song 2/3" twins — delete them from the suitcase.
+    if (bagNameIsNumberedTwin(remote.name, claimed)) {
+      try {
+        await deleteDriveFile(remote.id);
+      } catch {
+        // best-effort remote cleanup
+      }
+      continue;
     }
     const local = localByName.get(remote.name.toLowerCase());
     if (!local) {
@@ -177,7 +190,7 @@ export async function syncDriveSuitcase(): Promise<SuitcaseResult> {
 
   await importLooseAudioFiles();
 
-  for (const local of bagFilesWithoutNumberedTwins(listLocalBagFiles())) {
+  for (const local of bagFilesWithoutNumberedTwins(listLocalBagFiles(), claimedCanonicalAudioNames())) {
     const remote = remoteByName.get(local.name.toLowerCase());
     if (remote && remote.size && local.size && Number(remote.size) === local.size) {
       continue;
