@@ -274,6 +274,10 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         title: 'Fine ai file “2” e “3”',
         body: 'ReWavier riscrive sempre lo stesso nome del brano. All’apertura toglie le copie vecchie tipo “brano 2” o “brano 3” (anche su Drive) e i loro appunti.',
       },
+      {
+        title: 'Una riga per brano',
+        body: 'Se nella cartella Drive compare due volte lo stesso brano, in lista ne vedi uno solo. Aggiorna sistema da solo l’album.',
+      },
     ],
   },
 ];

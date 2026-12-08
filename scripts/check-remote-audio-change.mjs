@@ -99,6 +99,20 @@ function remoteReplacesLocalTrack(track, remote, remotes) {
   return !remotes.some((item) => item.id === track.driveFileId);
 }
 
+function driveIdsAreLooseDuplicatesInFolder(driveFileId, otherDriveFileId, remotes) {
+  if (driveFileId === otherDriveFileId) {
+    return true;
+  }
+  const left = remotes.find((item) => item.id === driveFileId);
+  const right = remotes.find((item) => item.id === otherDriveFileId);
+  if (!left || !right) {
+    return false;
+  }
+  const looseLeft = audioMatchKeyLoose(left.name);
+  const looseRight = audioMatchKeyLoose(right.name);
+  return Boolean(looseLeft && looseLeft === looseRight);
+}
+
 function findLocalsMatchingRemote(tracks, remote, remotes) {
   const byId = tracks.filter((track) => track.driveFileId === remote.id);
   if (byId.length > 0) {
@@ -110,6 +124,18 @@ function findLocalsMatchingRemote(tracks, remote, remotes) {
       : [];
   if (replaced.length > 0) {
     return replaced;
+  }
+  if (remotes != null) {
+    const looseTwins = tracks.filter(
+      (track) =>
+        track.driveFileId != null &&
+        track.driveFileId !== remote.id &&
+        driveIdsAreLooseDuplicatesInFolder(track.driveFileId, remote.id, remotes) &&
+        trackNameMatchesRemote(track, remote),
+    );
+    if (looseTwins.length > 0) {
+      return looseTwins;
+    }
   }
   return tracks.filter((track) => !track.driveFileId && trackNameMatchesRemote(track, remote));
 }
@@ -172,10 +198,49 @@ function surplusLocalTracks(tracks, remotes) {
       return false;
     }
     if (track.driveFileId && remoteIds.has(track.driveFileId)) {
+      const claimedForSameSong = unique.some(
+        (remote) =>
+          claimed.ids.has(remote.id) &&
+          driveIdsAreLooseDuplicatesInFolder(track.driveFileId, remote.id, unique),
+      );
+      if (claimedForSameSong) {
+        return true;
+      }
       return false;
     }
     return true;
   });
+}
+
+function collapseFolderRemotesByLooseKey(remotes) {
+  const deduped = uniqueRemotes(remotes);
+  const unkeyed = [];
+  const byLoose = new Map();
+  for (const remote of deduped) {
+    const loose = audioMatchKeyLoose(remote.name);
+    if (!loose) {
+      unkeyed.push(remote);
+      continue;
+    }
+    const group = byLoose.get(loose) ?? [];
+    group.push(remote);
+    byLoose.set(loose, group);
+  }
+  const out = [...unkeyed];
+  for (const group of byLoose.values()) {
+    if (group.length === 1) {
+      out.push(group[0]);
+      continue;
+    }
+    out.push(
+      group.reduce((best, item) => {
+        const ms = item.modifiedTime ? Date.parse(item.modifiedTime) : 0;
+        const bestMs = best.modifiedTime ? Date.parse(best.modifiedTime) : 0;
+        return ms > bestMs ? item : best;
+      }),
+    );
+  }
+  return out;
 }
 
 function remoteAudioChanged(track, remote) {
@@ -419,19 +484,42 @@ assert.deepEqual(
   ['ghost', 'ghost2'],
 );
 
-// Same name, two Drive ids (01 / 02): both stay
+// Same loose name, two Drive ids in one folder: extra local is surplus after one remote wins
 assert.deepEqual(
   surplusLocalTracks(
     [
       { id: 'root', driveFileId: 'a', sourceFileName: original, fileUri: 'file://a', downloaded: true },
       { id: 'copy', driveFileId: 'b', sourceFileName: original },
     ],
+    collapseFolderRemotesByLooseKey([
+      { id: 'a', name: original, modifiedTime: '2020-01-01T00:00:00.000Z' },
+      { id: 'b', name: original, modifiedTime: '2026-01-01T00:00:00.000Z' },
+    ]),
+  )
+    .map((track) => track.id)
+    .sort(),
+  ['copy'],
+);
+
+// Loose-name twin: local with old id matches newer remote in the same listing
+assert.equal(
+  findBestLocalForRemote(
     [
-      { id: 'a', name: original },
-      { id: 'b', name: original },
+      {
+        id: 'local',
+        driveFileId: 'old',
+        sourceFileName: '03._Room_Pt.1.mp3',
+        fileUri: 'file://a',
+        downloaded: true,
+      },
     ],
-  ).map((track) => track.id),
-  [],
+    { id: 'new', name: '03. Room Pt.1.mp3' },
+    [
+      { id: 'old', name: '03._Room_Pt.1.mp3' },
+      { id: 'new', name: '03. Room Pt.1.mp3' },
+    ],
+  )?.id,
+  'local',
 );
 
 // Same remote listed twice is one claim; another Drive id is a second file
