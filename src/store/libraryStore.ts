@@ -1592,6 +1592,9 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
                 durationMs: track.durationMs > 0 ? track.durationMs : 0,
                 startMs: undefined,
                 endMs: undefined,
+                // Local replace owns the file now — do not pull an older Drive copy over it.
+                pendingRemoteUpdate: undefined,
+                pendingHideMarkerIds: undefined,
               }
             : track,
         ),

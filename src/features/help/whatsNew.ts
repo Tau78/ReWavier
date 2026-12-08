@@ -258,6 +258,10 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         title: 'Cassetta più compatta',
         body: 'Nel player in basso la cassetta occupa meno spazio: vedi la metà superiore con l’etichetta e le bobine, con movimento più fluido.',
       },
+      {
+        title: 'Sostituisci file su Drive',
+        body: 'Da Sostituisci file, il mix nuovo va subito nella cartella Drive dell’album. Chi ha la cartella lo riceve al prossimo aggiornamento.',
+      },
     ],
   },
 ];

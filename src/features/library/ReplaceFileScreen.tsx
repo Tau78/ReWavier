@@ -4,6 +4,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { pushTrackToSharedAlbum } from '../../cloud/syncEngine';
 import { formatTimecode } from '../../domain/models';
 import { copyReplacementAudio, pickReplacementAudio } from '../../files/libraryFiles';
 import type { RootStackParamList } from '../../navigation/types';
@@ -112,9 +113,24 @@ export function ReplaceFileScreen() {
             usePlayerStore.getState().loadTrack(next, nextMarkers);
           }
         }
+        let driveOk: boolean | null = null;
+        try {
+          driveOk = await pushTrackToSharedAlbum(track.id, albumId);
+        } catch (error) {
+          Alert.alert(
+            'Sul telefono sì, su Drive no',
+            error instanceof Error
+              ? `${error.message} Il file nuovo resta sul telefono; riprova quando la rete è ok.`
+              : 'Il file nuovo resta sul telefono; su Drive non è ancora arrivato.',
+          );
+          navigation.goBack();
+          return;
+        }
         Alert.alert(
           'File sostituito',
-          `${track.sourceFileName ?? track.title} è aggiornato (stesso nome). Gli appunti non segnati sono nascosti. Se l’album è su Drive, alla prossima sync il file in nuvola viene sostituito.`,
+          driveOk === true
+            ? `${track.sourceFileName ?? track.title} è aggiornato sul telefono e nella cartella Drive. Chi ha l’album lo scarica al prossimo aggiornamento. Gli appunti non segnati sono nascosti.`
+            : `${track.sourceFileName ?? track.title} è aggiornato sul telefono (stesso nome). Gli appunti non segnati sono nascosti.`,
         );
         navigation.goBack();
       } catch (error) {
@@ -174,8 +190,8 @@ export function ReplaceFileScreen() {
           </Text>
         </Pressable>
         <Text style={styles.hint}>
-          Verrà caricato con lo stesso nome ({track?.sourceFileName ?? 'nome attuale'}), al
-          posto del file corrente.
+          Resta lo stesso nome ({track?.sourceFileName ?? 'nome attuale'}). Se l’album è su
+          Drive, il file nuovo va subito nella cartella condivisa.
         </Text>
 
         <Text style={styles.step}>

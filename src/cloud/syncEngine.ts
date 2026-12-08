@@ -1311,15 +1311,17 @@ export async function pushTrackToSharedAlbum(trackId: string, albumId?: string):
   if (!(await hasDriveToken())) {
     throw new Error('Ricollega Google per caricare sulla cartella Drive.');
   }
+  const { mimeForBagName } = await import('./deviceSync/localSuitcase');
   const name = track.sourceFileName ?? `${track.title}.m4a`;
+  const mimeType = mimeForBagName(name);
   const existing = await findChildByName(album.driveFolderId, name);
   const remote = existing
-    ? await updateDriveFileMedia(existing.id, uri, 'audio/mp4')
+    ? await updateDriveFileMedia(existing.id, uri, mimeType)
     : await uploadDriveFile({
         name,
         folderId: album.driveFolderId,
         fileUri: uri,
-        mimeType: 'audio/mp4',
+        mimeType,
       });
   useLibraryStore.getState().updateTrackRemote(trackId, metaFrom(remote));
   return true;
