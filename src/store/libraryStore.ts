@@ -1660,6 +1660,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
         source,
         track.id,
         track.sourceFileName ?? `${track.title}.m4a`,
+        { overwrite: replace },
       );
       if (replace) {
         const keepIds = keepMarkerIdsAfterRemoteReplace(

@@ -172,7 +172,7 @@ export async function copyReplacementAudio(
   originalFileName: string,
 ): Promise<string> {
   const id = createId('file');
-  return copyToDownloads(sourceUri, id, originalFileName);
+  return copyToDownloads(sourceUri, id, originalFileName, { overwrite: true });
 }
 
 export async function pickReplacementAudio(): Promise<{ uri: string; name: string } | null> {

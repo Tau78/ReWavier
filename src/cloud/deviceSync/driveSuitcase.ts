@@ -21,6 +21,7 @@ import {
 } from '../driveApi';
 import {
   applyRemoteSnapshot,
+  bagFilesWithoutNumberedTwins,
   importLooseAudioFiles,
   listLocalBagFiles,
   mimeForBagName,
@@ -176,7 +177,7 @@ export async function syncDriveSuitcase(): Promise<SuitcaseResult> {
 
   await importLooseAudioFiles();
 
-  for (const local of listLocalBagFiles()) {
+  for (const local of bagFilesWithoutNumberedTwins(listLocalBagFiles())) {
     const remote = remoteByName.get(local.name.toLowerCase());
     if (remote && remote.size && local.size && Number(remote.size) === local.size) {
       continue;

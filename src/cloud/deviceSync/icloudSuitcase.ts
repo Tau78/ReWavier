@@ -10,6 +10,7 @@ import { loadDeviceSyncPrefs, saveDeviceSyncPrefs } from '../../files/deviceSync
 import { audioDirectory } from '../../files/libraryPaths';
 import {
   applyRemoteSnapshot,
+  bagFilesWithoutNumberedTwins,
   importLooseAudioFiles,
   listLocalBagFiles,
   writeSnapshotCopy,
@@ -148,7 +149,7 @@ export async function syncICloudSuitcase(): Promise<SuitcaseResult> {
 
   await importLooseAudioFiles();
 
-  for (const local of listLocalBagFiles()) {
+  for (const local of bagFilesWithoutNumberedTwins(listLocalBagFiles())) {
     const remotePath = remoteByName.get(local.name.toLowerCase());
     if (remotePath) {
       const remoteSize = icloudFileSize(remotePath);

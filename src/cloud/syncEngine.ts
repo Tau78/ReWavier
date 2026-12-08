@@ -505,7 +505,8 @@ async function saveAudio(remote: DriveFile, trackId: string, _downloaded: boolea
   throwIfDownloadPaused();
   const dest = new File(inboxDirectory(), safeTempFileName('sync', trackId, remote.name));
   const uri = await downloadDriveFile(remote.id, dest.uri, reportDriveFraction);
-  const stored = await copyToDownloads(uri, trackId, remote.name);
+  // Same Drive name → overwrite local bytes; never spawn "name 2.ext" twins for bag/album sync.
+  const stored = await copyToDownloads(uri, trackId, remote.name, { overwrite: true });
   try {
     dest.delete();
   } catch {

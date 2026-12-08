@@ -2,9 +2,8 @@ import { File } from 'expo-file-system';
 import * as LegacyFS from 'expo-file-system/legacy';
 
 import { shouldSkipCloudSync } from '../../auth/demoAccount';
-import { isAudioName } from '../../domain/audioFormats';
-import { isSidecarName } from '../../domain/sidecar';
 import { scanAudioFolder } from '../../files/audioFolder';
+import { isUniqueAudioFileNameVariant } from '../../files/fileNames';
 import {
   saveLibrarySnapshot,
   sanitizeSnapshot,
@@ -49,6 +48,16 @@ export function listLocalBagFiles(): LocalBagFile[] {
   } catch {
     return [];
   }
+}
+
+/** Skip "Song 2.mp3" when "Song.mp3" is also present (leftover from uniqueAudioFileName). */
+export function bagFilesWithoutNumberedTwins(files: LocalBagFile[]): LocalBagFile[] {
+  return files.filter(
+    (local) =>
+      !files.some(
+        (other) => other.name !== local.name && isUniqueAudioFileNameVariant(local.name, other.name),
+      ),
+  );
 }
 
 export function snapshotFromStore(): LibrarySnapshot {

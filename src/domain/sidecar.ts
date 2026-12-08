@@ -77,12 +77,21 @@ export function audioMatchKeyLoose(fileName: string): string {
     .trim();
 }
 
+/** Local waveform cache next to the audio — never a notes sidecar, never bag-sync. */
+export function isPeaksCacheName(fileName: string): boolean {
+  return fileName.toLowerCase().endsWith('.peaks.json');
+}
+
 export function isSidecarName(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   if (lower === 'rewavier.order.json' || lower === '.rewavier.order.json') {
     return false;
   }
-  return lower.endsWith(SIDECAR_SUFFIX) || lower.endsWith('.json');
+  if (isPeaksCacheName(fileName)) {
+    return false;
+  }
+  // Only real notes sidecars (…rewavier.json), not every .json on disk.
+  return lower.endsWith(SIDECAR_SUFFIX);
 }
 
 export function sidecarAuthorSlug(fileName: string): string | undefined {

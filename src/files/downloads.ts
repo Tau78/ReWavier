@@ -3,7 +3,13 @@ import * as LegacyFS from 'expo-file-system/legacy';
 
 import { isDownloaded, isRemoteHttpUri } from '../domain/audioFormats';
 import type { Track } from '../domain/models';
-import { safeDisplayFileName, safeTempFileName } from './fileNames';
+import { isPeaksCacheName } from '../domain/sidecar';
+import {
+  fileExtension,
+  isUniqueAudioFileNameVariant,
+  safeDisplayFileName,
+  safeTempFileName,
+} from './fileNames';
 import { audioRelativePrefix } from './libraryOwner';
 import { audioDirectory, downloadsDirectory, ensureAudioDirectory, inboxDirectory } from './libraryPaths';
 import { toFileUri } from './fsSafe';
@@ -16,6 +22,11 @@ import {
 } from './libraryUris';
 
 export { audioDirectory, downloadsDirectory, ensureInboxDirectory, inboxDirectory } from './libraryPaths';
+
+export type CopyToDownloadsOptions = {
+  /** Replace the requested name in place — never create "name 2.ext" siblings. */
+  overwrite?: boolean;
+};
 
 function audioNameTaken(dir: ReturnType<typeof audioDirectory>, name: string): boolean {
   try {
@@ -49,6 +60,51 @@ export function fileExists(uri?: string): boolean {
   return libraryFileExists(uri);
 }
 
+function basenameFromUri(uri: string): string {
+  const clean = uri.split('?')[0] ?? uri;
+  return decodeURIComponent(clean.replace(/\/$/, '').split('/').pop() ?? '');
+}
+
+/** Drop leftover "Song 2.mp3" / "Song 2.peaks.json" after overwriting Song.mp3. */
+export async function removeNumberedAudioVariants(
+  wantedFileName: string,
+  keepName: string,
+): Promise<void> {
+  const dir = audioDirectory();
+  if (!dir.exists) {
+    return;
+  }
+  let entries: { uri: string }[] = [];
+  try {
+    entries = dir.list();
+  } catch {
+    return;
+  }
+  const keep = safeDisplayFileName(keepName);
+  const wanted = safeDisplayFileName(wantedFileName);
+  const wantedExt = fileExtension(wanted) || '.mp3';
+  for (const entry of entries) {
+    const name = safeDisplayFileName(basenameFromUri(entry.uri));
+    if (!name || name === keep) {
+      continue;
+    }
+    const shouldRemove = isPeaksCacheName(name)
+      ? isUniqueAudioFileNameVariant(
+          `${name.slice(0, -'.peaks.json'.length)}${wantedExt}`,
+          wanted,
+        )
+      : isUniqueAudioFileNameVariant(name, wanted);
+    if (!shouldRemove) {
+      continue;
+    }
+    try {
+      await LegacyFS.deleteAsync(entry.uri, { idempotent: true });
+    } catch {
+      // best-effort cleanup
+    }
+  }
+}
+
 export async function copyToInbox(sourceUri: string, _trackId: string, fileName: string): Promise<string> {
   return copyToDownloads(sourceUri, _trackId, fileName);
 }
@@ -57,14 +113,18 @@ export async function copyToDownloads(
   sourceUri: string,
   _trackId: string,
   fileName: string,
+  options?: CopyToDownloadsOptions,
 ): Promise<string> {
   await ensureAudioDirectory();
-  let name = uniqueAudioFileName(fileName);
+  const overwrite = options?.overwrite === true;
+  let name = overwrite ? safeDisplayFileName(fileName) : uniqueAudioFileName(fileName);
   let dest: File;
   try {
     dest = new File(audioDirectory(), name);
   } catch {
-    name = safeTempFileName('audio', _trackId || `${Date.now()}`, fileName);
+    name = overwrite
+      ? safeTempFileName('audio', _trackId || `${Date.now()}`, fileName)
+      : safeTempFileName('audio', _trackId || `${Date.now()}`, fileName);
     dest = new File(audioDirectory(), name);
   }
   const from = resolveLibraryUri(sourceUri) ?? sourceUri;
@@ -81,6 +141,9 @@ export async function copyToDownloads(
       }
       source.copy(dest);
       if (dest.exists) {
+        if (overwrite) {
+          void removeNumberedAudioVariants(fileName, name);
+        }
         return persistLibraryUri(dest.uri) ?? `${audioRelativePrefix()}/${name}`;
       }
     }
@@ -92,6 +155,10 @@ export async function copyToDownloads(
     if (!info.exists) {
       throw new Error('missing');
     }
+    const existing = await LegacyFS.getInfoAsync(destUri);
+    if (existing.exists) {
+      await LegacyFS.deleteAsync(destUri, { idempotent: true });
+    }
     await LegacyFS.copyAsync({ from: fromUri, to: destUri });
     const copied = await LegacyFS.getInfoAsync(destUri);
     if (!copied.exists) {
@@ -99,6 +166,9 @@ export async function copyToDownloads(
     }
   } catch {
     throw new Error('Questo brano non è arrivato sul telefono. Riprova.');
+  }
+  if (overwrite) {
+    void removeNumberedAudioVariants(fileName, name);
   }
   return persistLibraryUri(dest.uri) ?? `${audioRelativePrefix()}/${name}`;
 }

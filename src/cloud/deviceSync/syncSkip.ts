@@ -1,5 +1,5 @@
 import { isAudioName } from '../../domain/audioFormats';
-import { isSidecarName } from '../../domain/sidecar';
+import { isPeaksCacheName, isSidecarName } from '../../domain/sidecar';
 
 /** File di sistema / help: non vanno sincronizzati su iCloud o Drive. */
 export const SYNC_SKIP_NAMES = new Set([
@@ -13,6 +13,9 @@ export const SYNC_SKIP_NAMES = new Set([
 
 export function shouldSyncBagFile(name: string): boolean {
   if (!name || name.startsWith('.') || SYNC_SKIP_NAMES.has(name)) {
+    return false;
+  }
+  if (isPeaksCacheName(name)) {
     return false;
   }
   return isAudioName(name) || isSidecarName(name);

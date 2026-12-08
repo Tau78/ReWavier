@@ -262,6 +262,10 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         title: 'Sostituisci file su Drive',
         body: 'Da Sostituisci file, il mix nuovo va subito nella cartella Drive dell’album. Chi ha la cartella lo riceve al prossimo aggiornamento.',
       },
+      {
+        title: 'Niente copie “2”',
+        body: 'Quando aggiorni un brano, ReWavier sostituisce lo stesso file: non crea più doppioni tipo “brano 2”. I file dell’onda restano solo sul telefono.',
+      },
     ],
   },
 ];
