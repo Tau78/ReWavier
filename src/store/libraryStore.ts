@@ -22,6 +22,7 @@ import {
   type Playlist,
   type SmartPlaylist,
 } from '../domain/library';
+import { healLooseDuplicateDriveAlbums } from '../domain/albumTrackDedupe';
 import {
   albumHasCustomOrder,
   applyAlbumOrderFile,
@@ -487,6 +488,14 @@ function collapseDuplicateTracks(tracks: Track[], albums: Album[]): { tracks: Tr
     tracks: tracks.filter((track) => keep.has(track.id)),
     albums: albums.map((album) => healAlbumAfterCollapse(album, keep, remapId)),
   };
+}
+
+function collapseAndHealDriveDuplicates(
+  tracks: Track[],
+  albums: Album[],
+): { tracks: Track[]; albums: Album[] } {
+  const collapsed = collapseDuplicateTracks(tracks, albums);
+  return healLooseDuplicateDriveAlbums(collapsed.tracks, collapsed.albums);
 }
 
 /** Keep ver-/sep- rows; remap folder children; re-link orphaned folders stripped from trackIds. */
@@ -1510,7 +1519,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
               : album,
           )
         : state.albums;
-      const collapsed = collapseDuplicateTracks(tracks, albums);
+      const collapsed = collapseAndHealDriveDuplicates(tracks, albums);
       const nextAlbums =
         albumId == null
           ? collapsed.albums
@@ -2272,7 +2281,7 @@ async function finishLibraryHydrate(
     for (const bundle of extras) {
       markersByTrackId[bundle.track.id] = bundle.markers;
     }
-    const collapsed = collapseDuplicateTracks(
+    const collapsed = collapseAndHealDriveDuplicates(
       [...migrated, ...extras.map((bundle) => bundle.track)],
       useLibraryStore.getState().albums,
     );

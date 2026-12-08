@@ -98,6 +98,10 @@ import {
   surplusLocalTracks,
   uniqueRemotes,
 } from './remoteAudioChange';
+import {
+  collapseFolderRemotesByLooseKey,
+  healLooseDuplicateAlbumTracks,
+} from '../domain/albumTrackDedupe';
 
 /** Shared Drive id from a Drive file/folder metadata (`driveId` field). */
 function sharedDriveIdFromFile(file: Pick<DriveFile, 'driveId'> | null | undefined): string | undefined {
@@ -245,6 +249,28 @@ function albumLocalTracks(albumId: string, treeFolderIds?: ReadonlySet<string>):
 
 function albumTrackIdSet(albumId: string): Set<string> {
   return new Set(useLibraryStore.getState().tracksIn('album', albumId).map((track) => track.id));
+}
+
+async function healAndRemoveLooseDuplicateAlbumRows(albumId: string): Promise<void> {
+  const store = useLibraryStore.getState();
+  const album = store.albums.find((item) => item.id === albumId);
+  if (!album) {
+    return;
+  }
+  const healed = healLooseDuplicateAlbumTracks(album, store.tracks);
+  if (healed.removedTrackIds.length === 0) {
+    return;
+  }
+  useLibraryStore.setState((state) => ({
+    albums: state.albums.map((item) => (item.id === albumId ? healed.album : item)),
+  }));
+  for (const trackId of healed.removedTrackIds) {
+    const nested = (album.versionFolders ?? []).some((folder) => folder.trackIds.includes(trackId));
+    if (nested) {
+      continue;
+    }
+    await useLibraryStore.getState().deleteTrack(trackId, { deleteFromDevice: true });
+  }
 }
 
 export type DriveAlbumPeek = {
@@ -440,8 +466,8 @@ export async function peekDriveAlbum(
     sharedDriveId ? { sharedDriveId } : undefined,
   );
   const treeFolderIds = new Set(tree.map((node) => node.id));
-  const audios = uniqueRemotes(
-    tree.flatMap((node) => node.children.filter((file) => isDriveAudio(file))),
+  const audios = collapseFolderRemotesByLooseKey(
+    uniqueRemotes(tree.flatMap((node) => node.children.filter((file) => isDriveAudio(file)))),
   );
   const locals = albumLocalTracks(album.id, treeFolderIds);
   const claimed = createRemoteClaimSet();
@@ -713,8 +739,8 @@ async function syncOneDriveAlbum(
     }
   }
   const treeFolderIds = new Set(tree.map((node) => node.id));
-  const audios = uniqueRemotes(
-    tree.flatMap((node) => node.children.filter((file) => isDriveAudio(file))),
+  const audios = collapseFolderRemotesByLooseKey(
+    uniqueRemotes(tree.flatMap((node) => node.children.filter((file) => isDriveAudio(file)))),
   );
   const sidecars = tree.flatMap((node) => node.children.filter((file) => isSidecarName(file.name)));
   const importedRemotes = createRemoteClaimSet();
@@ -797,6 +823,8 @@ async function syncOneDriveAlbum(
     store.markTrackNeedsUpdate(existing.id, metaFrom(remote));
     versioned += 1;
   }
+
+  await healAndRemoveLooseDuplicateAlbumRows(album.id);
 
   // Incomplete Drive view: never surplus-delete.
   // Truncated pages, OR empty remote list while locals exist (flaky Shared Drive /
@@ -2043,12 +2071,14 @@ async function importAudiosInFolder(
   appFolderId: string | null,
   children: DriveFile[],
 ): Promise<void> {
-  const audios = uniqueRemotes(
-    children
-      .filter((file) => isDriveAudio(file))
-      .sort((left, right) =>
-        left.name.localeCompare(right.name, 'it', { numeric: true, sensitivity: 'base' }),
-      ),
+  const audios = collapseFolderRemotesByLooseKey(
+    uniqueRemotes(
+      children
+        .filter((file) => isDriveAudio(file))
+        .sort((left, right) =>
+          left.name.localeCompare(right.name, 'it', { numeric: true, sensitivity: 'base' }),
+        ),
+    ),
   );
   const sidecars = children.filter((file) => isSidecarName(file.name));
   const importedRemotes = createRemoteClaimSet();

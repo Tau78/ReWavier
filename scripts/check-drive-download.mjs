@@ -28,6 +28,8 @@ assert.match(syncEngine, /pendingRemoteUpdate === true/);
 assert.match(syncEngine, /applyPendingRemoteAudioUpdates/);
 assert.match(syncEngine, /autoImportDriveAlbumNews/);
 assert.match(syncEngine, /applyQuietAlbumDownloads/);
+assert.match(syncEngine, /collapseFolderRemotesByLooseKey/);
+assert.match(syncEngine, /healAndRemoveLooseDuplicateAlbumRows/);
 assert.match(syncEngine, /autoImportNews: false/);
 assert.match(syncEngine, /byte cambiati si scaricano in background/);
 assert.match(syncEngine, /Also replaces the track currently playing/);

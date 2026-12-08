@@ -94,6 +94,24 @@ export function preferDownloadedTrack<T extends LocalRemoteTrack>(tracks: T[]): 
  *
  * Never merges two live Drive ids (01 / 02 / 03 stay distinct).
  */
+export function driveIdsAreLooseDuplicatesInFolder(
+  driveFileId: string,
+  otherDriveFileId: string,
+  remotes: readonly RemoteAudioMeta[],
+): boolean {
+  if (driveFileId === otherDriveFileId) {
+    return true;
+  }
+  const left = remotes.find((item) => item.id === driveFileId);
+  const right = remotes.find((item) => item.id === otherDriveFileId);
+  if (!left || !right) {
+    return false;
+  }
+  const looseLeft = audioMatchKeyLoose(left.name);
+  const looseRight = audioMatchKeyLoose(right.name);
+  return Boolean(looseLeft && looseLeft === looseRight);
+}
+
 export function findLocalsMatchingRemote<T extends LocalRemoteTrack>(
   tracks: T[],
   remote: RemoteAudioMeta,
@@ -110,6 +128,19 @@ export function findLocalsMatchingRemote<T extends LocalRemoteTrack>(
       : [];
   if (replaced.length > 0) {
     return replaced;
+  }
+
+  if (remotes != null) {
+    const looseTwins = tracks.filter(
+      (track) =>
+        track.driveFileId != null &&
+        track.driveFileId !== remote.id &&
+        driveIdsAreLooseDuplicatesInFolder(track.driveFileId, remote.id, remotes) &&
+        trackNameMatchesRemote(track, remote),
+    );
+    if (looseTwins.length > 0) {
+      return looseTwins;
+    }
   }
 
   // Name match only when the row is not already another Drive file (01 / 02 / 03).
@@ -173,8 +204,15 @@ export function surplusLocalTracks<T extends LocalRemoteTrack & { id: string }>(
     if (claimedTrackIds.has(track.id)) {
       return false;
     }
-    // A row that still points at a live Drive file is a version, not leftover junk.
     if (track.driveFileId && remoteIds.has(track.driveFileId)) {
+      const claimedForSameSong = unique.some(
+        (remote) =>
+          claimed.ids.has(remote.id) &&
+          driveIdsAreLooseDuplicatesInFolder(track.driveFileId!, remote.id, unique),
+      );
+      if (claimedForSameSong) {
+        return true;
+      }
       return false;
     }
     return true;
