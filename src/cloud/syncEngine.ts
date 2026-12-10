@@ -86,6 +86,7 @@ import {
   uploadDriveFile,
   type DriveFile,
 } from './driveApi';
+import { driveReconnectHint, isDriveReconnectError } from './driveAuthHealth';
 import { applyKeepFlags, mergeMarkers } from './mergeNotes';
 import {
   claimRemote,
@@ -1176,10 +1177,13 @@ async function runSyncDriveAlbumBody(albumId: string): Promise<SyncDriveAlbumRes
       return empty;
     }
     if (!google) {
+      if (user.driveConnected) {
+        useSessionStore.getState().markDriveUnlinked();
+      }
       sync.finish({
         lastSyncedAt: Date.now(),
         needsFileRefresh: true,
-        message: 'Collega Google per aggiornare gli album da Drive.',
+        message: driveReconnectHint(),
       });
       return { ...empty, skipped: 'no-google' };
     }
@@ -1218,6 +1222,9 @@ async function runSyncDriveAlbumBody(albumId: string): Promise<SyncDriveAlbumRes
     } catch (error) {
       if (isDownloadPausedError(error)) {
         sync.finish({ lastSyncedAt: Date.now(), message: null });
+        return empty;
+      }
+      if (isDriveReconnectError(error)) {
         return empty;
       }
       sync.fail('Allineamento non riuscito. Riprova tra un attimo.');
@@ -1296,14 +1303,14 @@ async function runCloudSyncBody(): Promise<void> {
       return;
     }
     if (!google) {
+      if (user.driveConnected) {
+        useSessionStore.getState().markDriveUnlinked();
+      }
       sync.finish({
         lastSyncedAt: Date.now(),
         needsFileRefresh: albums.length > 0,
         message:
-          deviceMessage ||
-          (albums.length > 0
-            ? 'Collega Google per aggiornare gli album da Drive.'
-            : null),
+          deviceMessage || (albums.length > 0 ? driveReconnectHint() : null),
       });
       return;
     }
@@ -1324,23 +1331,40 @@ async function runCloudSyncBody(): Promise<void> {
         if (live.removedAlbumIds.includes(album.id)) {
           continue;
         }
-        const result = await runExclusiveAlbumWork(album.id, () =>
-          syncOneDriveAlbum(album, expectedUserId, selfSlug, { extras: true }),
-        );
-        if (result.aborted) {
-          return;
+        try {
+          const result = await runExclusiveAlbumWork(album.id, () =>
+            syncOneDriveAlbum(album, expectedUserId, selfSlug, { extras: true }),
+          );
+          if (result.aborted) {
+            return;
+          }
+          added += result.added;
+          removed += result.removed;
+          versioned += result.versioned;
+          notesPulled += result.notesPulled;
+          if (result.needsFolderLink) {
+            needsFolderLink = true;
+          }
+        } catch (albumError) {
+          if (isDownloadPausedError(albumError)) {
+            sync.finish({ lastSyncedAt: Date.now(), message: null });
+            return;
+          }
+          if (isDriveReconnectError(albumError)) {
+            break;
+          }
         }
-        added += result.added;
-        removed += result.removed;
-        versioned += result.versioned;
-        notesPulled += result.notesPulled;
-        if (result.needsFolderLink) {
-          needsFolderLink = true;
+        if (useSyncStore.getState().needsFileRefresh) {
+          break;
         }
       }
 
       if (!isCloudSyncUserActive(expectedUserId)) {
         sync.finish({ lastSyncedAt: Date.now(), message: null });
+        return;
+      }
+      const needsRefresh = useSyncStore.getState().needsFileRefresh;
+      if (needsRefresh) {
         return;
       }
       sync.finish({
@@ -1360,6 +1384,9 @@ async function runCloudSyncBody(): Promise<void> {
     } catch (error) {
       if (isDownloadPausedError(error)) {
         sync.finish({ lastSyncedAt: Date.now(), message: null });
+        return;
+      }
+      if (isDriveReconnectError(error)) {
         return;
       }
       sync.fail('Allineamento non riuscito. Riprova tra un attimo.');

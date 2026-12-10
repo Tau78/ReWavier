@@ -127,6 +127,10 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         body: 'Riapri l’app o resti dentro: gli album su Drive si controllano da soli. Sotto il titolo vedi quanti brani mancano, senza la lista che balla.',
       },
       {
+        title: 'Google Drive da rinnovare',
+        body: 'Se Drive non risponde, in Home il banner ti porta in Impostazioni. Tocca Google Drive e spunta tutte le caselle, poi riprova l’album.',
+      },
+      {
         title: 'Trascina più chiaro',
         body: 'Nell’album, se sposti un brano vedi “Sposta qui”. Sopra un altro: “Crea cartella”. Sopra una cartella (anche chiusa): “Metti nella cartella”. Due cartelle: “Unisci cartelle”.',
       },

@@ -89,6 +89,7 @@ export type SessionActions = {
   removeBand: (bandId: string) => void;
   setActiveBand: (bandId: string) => void;
   connectDrive: (link: DriveLink) => void;
+  markDriveUnlinked: () => void;
   logout: () => Promise<void>;
   deleteAccount: (opts?: { purgeLibrary?: boolean }) => Promise<void>;
 };
@@ -348,6 +349,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         : Date.now() + 50 * 60 * 1000,
     });
     get().connectDrive('google');
+    const { useSyncStore } = await import('./syncStore');
+    useSyncStore.getState().finish({
+      lastSyncedAt: Date.now(),
+      needsFileRefresh: false,
+      message: null,
+    });
   },
 
   completeOnboarding(input) {
@@ -467,6 +474,24 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         ...user,
         driveConnected: true,
         driveLink: link,
+      },
+    });
+    persist(get());
+  },
+
+  markDriveUnlinked() {
+    const { user } = get();
+    if (!user) {
+      return;
+    }
+    if (!user.driveConnected && user.driveLink == null) {
+      return;
+    }
+    set({
+      user: {
+        ...user,
+        driveConnected: false,
+        driveLink: null,
       },
     });
     persist(get());

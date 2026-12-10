@@ -23,6 +23,7 @@ import {
 } from '../../notifications/pushNotifications';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useSessionStore } from '../../store/sessionStore';
+import { useSyncStore } from '../../store/syncStore';
 import { colors, DeepBackdrop, layout } from '../../theme';
 import { KindRow } from '../../theme/graphics';
 import { ColorSwatches, SavedBandRow } from '../auth/BandFields';
@@ -147,7 +148,9 @@ export function SettingsScreen() {
   const refreshPushToken = useNotificationStore((s) => s.refreshPushToken);
   const osNotificationsReady = isOsNotificationsAvailable();
   const [pushPermission, setPushPermission] = useState<PushPermissionState>('undetermined');
-  const driveLinked = user?.driveConnected === true && user.driveLink === 'google';
+  const needsFileRefresh = useSyncStore((s) => s.needsFileRefresh);
+  const driveLinked =
+    user?.driveConnected === true && user.driveLink === 'google' && !needsFileRefresh;
   const showBand = userHasUsage(user, 'band');
   const showDevices = !isDemoUser(user);
 
