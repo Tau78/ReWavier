@@ -24,6 +24,11 @@ import {
 } from '../domain/library';
 import { healLooseDuplicateDriveAlbums } from '../domain/albumTrackDedupe';
 import {
+  collectReferencedTrackIds,
+  isDriveBackedOrphan,
+} from '../domain/libraryRefs';
+import { audioMatchKeyLoose } from '../domain/sidecar';
+import {
   albumHasCustomOrder,
   applyAlbumOrderFile,
   orderedAlbumItemIds,
@@ -180,6 +185,8 @@ export type LibraryActions = {
   setTrackChords: (id: string, chords?: string) => void;
   setTrackPractice: (id: string, practice: PracticeIds) => void;
   deleteTrack: (id: string, options?: { deleteFromDevice?: boolean }) => Promise<void>;
+  /** Remove Drive rows that no album, playlist or folder uses anymore. */
+  pruneDriveOrphanTracks: () => Promise<void>;
   moveTrack: (trackId: string, folderId: string | null) => void;
   addTrackToFolder: (trackId: string, folderId: string) => 'added' | 'exists';
   importBundles: (
@@ -408,7 +415,14 @@ function tracksAreSameImport(
 }
 
 function trackQuality(track: Track): number {
-  return (track.fileUri ? 4 : 0) + (track.downloaded ? 2 : 0) + (track.durationMs > 0 ? 1 : 0);
+  const remoteMs = track.remoteModifiedAt ? Date.parse(track.remoteModifiedAt) : 0;
+  const remoteBonus = Number.isFinite(remoteMs) ? remoteMs / 1e15 : 0;
+  return (
+    (track.fileUri ? 4 : 0) +
+    (track.downloaded ? 2 : 0) +
+    (track.durationMs > 0 ? 1 : 0) +
+    remoteBonus
+  );
 }
 
 function findImportedTrack(tracks: Track[], incoming: Track): Track | undefined {
@@ -437,6 +451,7 @@ function collapseDuplicateTracks(tracks: Track[], albums: Album[]): { tracks: Tr
   const byId = new Map<string, number>();
   const byDrive = new Map<string, number>();
   const byName = new Map<string, number>();
+  const byLooseArtist = new Map<string, number>();
   for (let i = 0; i < n; i++) {
     const track = tracks[i]!;
     const idHit = byId.get(track.id);
@@ -461,6 +476,19 @@ function collapseDuplicateTracks(tracks: Track[], albums: Album[]): { tracks: Tr
         }
       } else {
         byName.set(name, i);
+      }
+    }
+    if (track.driveFileId) {
+      const loose = audioMatchKeyLoose(track.sourceFileName || track.title || '');
+      if (loose) {
+        const artist = track.artist?.trim() || '';
+        const looseKey = `${loose}\0${artist}`;
+        const looseHit = byLooseArtist.get(looseKey);
+        if (looseHit != null) {
+          union(i, looseHit);
+        } else {
+          byLooseArtist.set(looseKey, i);
+        }
       }
     }
   }
@@ -496,12 +524,28 @@ function collapseDuplicateTracks(tracks: Track[], albums: Album[]): { tracks: Tr
   };
 }
 
+function dropDriveOrphanTracks(
+  tracks: Track[],
+  albums: Album[],
+  folders: Folder[],
+  playlists: Playlist[],
+): Track[] {
+  const referenced = collectReferencedTrackIds({ albums, folders, playlists });
+  return tracks.filter((track) => !isDriveBackedOrphan(track, referenced));
+}
+
 function collapseAndHealDriveDuplicates(
   tracks: Track[],
   albums: Album[],
+  folders: Folder[],
+  playlists: Playlist[],
 ): { tracks: Track[]; albums: Album[] } {
   const collapsed = collapseDuplicateTracks(tracks, albums);
-  return healLooseDuplicateDriveAlbums(collapsed.tracks, collapsed.albums);
+  const healed = healLooseDuplicateDriveAlbums(collapsed.tracks, collapsed.albums);
+  return {
+    tracks: dropDriveOrphanTracks(healed.tracks, healed.albums, folders, playlists),
+    albums: healed.albums,
+  };
 }
 
 /** Keep ver-/sep- rows; remap folder children; re-link orphaned folders stripped from trackIds. */
@@ -1437,6 +1481,19 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     });
   },
 
+  async pruneDriveOrphanTracks() {
+    const state = get();
+    const referenced = collectReferencedTrackIds({
+      albums: state.albums,
+      folders: state.folders,
+      playlists: state.playlists,
+    });
+    const orphans = state.tracks.filter((track) => isDriveBackedOrphan(track, referenced));
+    for (const track of orphans) {
+      await get().deleteTrack(track.id, { deleteFromDevice: true });
+    }
+  },
+
   moveTrack(trackId, folderId) {
     set((state) => ({
       folders: state.folders.map((folder) => {
@@ -1526,7 +1583,12 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
               : album,
           )
         : state.albums;
-      const collapsed = collapseAndHealDriveDuplicates(tracks, albums);
+      const collapsed = collapseAndHealDriveDuplicates(
+        tracks,
+        albums,
+        state.folders,
+        state.playlists,
+      );
       const nextAlbums =
         albumId == null
           ? collapsed.albums
@@ -2320,9 +2382,12 @@ async function finishLibraryHydrate(
     for (const bundle of extras) {
       markersByTrackId[bundle.track.id] = bundle.markers;
     }
+    const live = useLibraryStore.getState();
     const collapsed = collapseAndHealDriveDuplicates(
       [...migrated, ...extras.map((bundle) => bundle.track)],
-      useLibraryStore.getState().albums,
+      live.albums,
+      live.folders,
+      live.playlists,
     );
     useLibraryStore.setState({
       tracks: collapsed.tracks,

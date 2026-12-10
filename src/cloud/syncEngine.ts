@@ -92,6 +92,7 @@ import {
   claimRemote,
   createRemoteClaimSet,
   findBestLocalForRemote,
+  findLocalsMatchingRemote,
   keepMarkerIdsAfterRemoteReplace,
   remoteAudioChanged,
   remoteIsClaimed,
@@ -250,6 +251,28 @@ function albumLocalTracks(albumId: string, treeFolderIds?: ReadonlySet<string>):
 
 function albumTrackIdSet(albumId: string): Set<string> {
   return new Set(useLibraryStore.getState().tracksIn('album', albumId).map((track) => track.id));
+}
+
+/** Same as album locals, plus matching rows still sitting in Libreria from an old sync. */
+function driveAlbumMatchCandidates(
+  albumId: string,
+  treeFolderIds: ReadonlySet<string> | undefined,
+  remote: { id: string; name: string; md5Checksum?: string; size?: string; modifiedTime?: string },
+  audios: readonly { id: string; name: string; md5Checksum?: string; size?: string; modifiedTime?: string }[],
+): Track[] {
+  const out = albumLocalTracks(albumId, treeFolderIds);
+  const seen = new Set(out.map((track) => track.id));
+  for (const track of useLibraryStore.getState().tracks) {
+    if (seen.has(track.id)) {
+      continue;
+    }
+    if (findLocalsMatchingRemote([track], remote, audios).length === 0) {
+      continue;
+    }
+    out.push(track);
+    seen.add(track.id);
+  }
+  return uniqueTracksById(out);
 }
 
 async function healAndRemoveLooseDuplicateAlbumRows(albumId: string): Promise<void> {
@@ -512,7 +535,11 @@ export async function peekDriveAlbum(
       peekProgress.setAlbumSyncPhase(albumId, 'listing', listingDone, audios.length);
       continue;
     }
-    const existing = findBestLocalForRemote(locals, remote, audios);
+    const existing = findBestLocalForRemote(
+      driveAlbumMatchCandidates(album.id, treeFolderIds, remote, audios),
+      remote,
+      audios,
+    );
     if (!existing) {
       newRemoteCount += 1;
       listingDone += 1;
@@ -807,7 +834,11 @@ async function syncOneDriveAlbum(
       albumProgress.setAlbumSyncPhase(album.id, 'listing', listingDone, audios.length);
       continue;
     }
-    const existing = findBestLocalForRemote(locals, remote, audios);
+    const existing = findBestLocalForRemote(
+      driveAlbumMatchCandidates(album.id, treeFolderIds, remote, audios),
+      remote,
+      audios,
+    );
     const onAlbum = albumTrackIdSet(album.id);
 
     if (!existing) {
@@ -879,6 +910,7 @@ async function syncOneDriveAlbum(
   albumProgress.setAlbumSyncPhase(album.id, 'order');
   await healAndRemoveLooseDuplicateAlbumRows(album.id);
   useLibraryStore.getState().refreshAlbumTrackOrder(album.id);
+  await useLibraryStore.getState().pruneDriveOrphanTracks();
 
   // Incomplete Drive view: never surplus-delete.
   // Truncated pages, OR empty remote list while locals exist (flaky Shared Drive /
