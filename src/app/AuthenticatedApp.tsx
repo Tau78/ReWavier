@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 
 import { ClipExtractorHost } from '../audio/ClipExtractorHost';
 import { WaveformDecoderHost } from '../audio/WaveformDecoderHost';
+import { installDriveAlbumAutoSync } from '../cloud/driveAlbumAutoSync';
 import { runCloudSync } from '../cloud/syncEngine';
 import { GuidedTour } from '../features/help/GuidedTour';
 import { WhatsNewModal } from '../features/help/WhatsNewModal';
@@ -60,6 +61,7 @@ export function AuthenticatedApp() {
       await useHelpStore.getState().hydrate(userId);
       void runCloudSync();
     })();
+    const removeDriveAutoSync = installDriveAlbumAutoSync();
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'background' || state === 'inactive') {
         scheduleLibraryPersistFlush();
@@ -91,6 +93,7 @@ export function AuthenticatedApp() {
     });
     return () => {
       cancelled = true;
+      removeDriveAutoSync();
       sub.remove();
       blurSub.remove();
       removeNotificationListeners?.();

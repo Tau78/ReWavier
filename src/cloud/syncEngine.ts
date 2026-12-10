@@ -282,7 +282,10 @@ export type DriveAlbumPeek = {
  * Newer Drive bytes: download in background.
  * Also replaces the track currently playing (release without skipping ahead, then reload).
  */
-export async function applyPendingRemoteAudioUpdates(trackIds?: string[]): Promise<number> {
+export async function applyPendingRemoteAudioUpdates(
+  trackIds?: string[],
+  options?: { albumId?: string; reportBytes?: boolean },
+): Promise<number> {
   // A cancelled Aggiorna can leave pauseRequested stuck; background replace must not stall.
   useDownloadProgressStore.getState().clearPauseRequested();
   const store = useLibraryStore.getState();
@@ -299,10 +302,14 @@ export async function applyPendingRemoteAudioUpdates(trackIds?: string[]): Promi
     }
     return Boolean(track.driveFileId || track.remoteUri);
   });
+  const progress = useDownloadProgressStore.getState();
+  if (options?.reportBytes && options.albumId && candidates.length > 0) {
+    progress.setAlbumSyncPhase(options.albumId, 'bytes', 0, candidates.length);
+  }
   let applied = 0;
   for (const track of candidates) {
     try {
-      useDownloadProgressStore.getState().clearPauseRequested();
+      progress.clearPauseRequested();
       await useLibraryStore.getState().downloadTrack(track.id, { replace: true, quiet: true });
       if (useLibraryStore.getState().getTrack(track.id)?.pendingRemoteUpdate !== true) {
         applied += 1;
@@ -310,12 +317,23 @@ export async function applyPendingRemoteAudioUpdates(trackIds?: string[]): Promi
     } catch {
       // One file must not block the others.
     }
+    if (options?.reportBytes && options.albumId) {
+      progress.setAlbumSyncPhase(options.albumId, 'bytes', applied, candidates.length);
+    }
   }
   return applied;
 }
 
 async function finishAlbumDriveAudioSync(albumId: string): Promise<void> {
-  await applyPendingRemoteAudioUpdates();
+  const pendingIds = useLibraryStore
+    .getState()
+    .tracksIn('album', albumId)
+    .filter((track) => track.pendingRemoteUpdate === true)
+    .map((track) => track.id);
+  await applyPendingRemoteAudioUpdates(pendingIds.length > 0 ? pendingIds : undefined, {
+    albumId,
+    reportBytes: true,
+  });
   await applyQuietAlbumDownloads(albumId);
 }
 
@@ -333,10 +351,15 @@ export async function applyQuietAlbumDownloads(albumId: string): Promise<number>
     }
     return trackNeedsFetch(track);
   });
+  const progress = useDownloadProgressStore.getState();
+  const reportBytes = progress.albumSync?.albumId === albumId;
+  if (reportBytes && candidates.length > 0) {
+    progress.setAlbumSyncPhase(albumId, 'bytes', 0, candidates.length);
+  }
   let applied = 0;
   for (const track of candidates) {
     try {
-      useDownloadProgressStore.getState().clearPauseRequested();
+      progress.clearPauseRequested();
       await store.downloadTrack(track.id, {
         replace: track.pendingRemoteUpdate === true,
         quiet: true,
@@ -347,6 +370,9 @@ export async function applyQuietAlbumDownloads(albumId: string): Promise<number>
       }
     } catch {
       // One file must not block the rest.
+    }
+    if (reportBytes) {
+      progress.setAlbumSyncPhase(albumId, 'bytes', applied, candidates.length);
     }
   }
   return applied;
@@ -474,13 +500,22 @@ export async function peekDriveAlbum(
   let newRemoteCount = 0;
   const changedTrackIds: string[] = [];
 
+  const peekProgress = useDownloadProgressStore.getState();
+  peekProgress.beginAlbumSync(albumId, Math.max(audios.length, 1));
+  let listingDone = 0;
+
+  try {
   for (const remote of audios) {
     if (remoteIsClaimed(claimed, remote)) {
+      listingDone += 1;
+      peekProgress.setAlbumSyncPhase(albumId, 'listing', listingDone, audios.length);
       continue;
     }
     const existing = findBestLocalForRemote(locals, remote, audios);
     if (!existing) {
       newRemoteCount += 1;
+      listingDone += 1;
+      peekProgress.setAlbumSyncPhase(albumId, 'listing', listingDone, audios.length);
       continue;
     }
     claimRemote(claimed, remote);
@@ -497,8 +532,11 @@ export async function peekDriveAlbum(
     } else if (existing.downloadedAt == null) {
       softConfirmMatchingLocalBytes(existing, remote);
     }
+    listingDone += 1;
+    peekProgress.setAlbumSyncPhase(albumId, 'listing', listingDone, audios.length);
   }
 
+  peekProgress.setAlbumSyncPhase(albumId, 'order');
   // Aggiorna button pulses only for brand-new remotes, never for background replaces.
   useDownloadProgressStore.getState().setDriveNews(albumId, drivePeekNewsCount({ newRemoteCount }));
   await flushLibraryPersist();
@@ -509,21 +547,21 @@ export async function peekDriveAlbum(
       ...liveLocals.filter((track) => track.pendingRemoteUpdate === true).map((track) => track.id),
     ]),
   ];
-  if (pendingIds.length > 0) {
-    // Replacements download quietly; do not wait for the user to press Aggiorna.
-    void applyPendingRemoteAudioUpdates(pendingIds).then(() => {
-      useDownloadProgressStore.getState().setDriveNews(
-        albumId,
-        drivePeekNewsCount({ newRemoteCount }),
-      );
-    });
-  }
+  await applyPendingRemoteAudioUpdates(pendingIds.length > 0 ? pendingIds : undefined, {
+    albumId,
+    reportBytes: true,
+  });
+  await applyQuietAlbumDownloads(albumId);
+  useDownloadProgressStore.getState().setDriveNews(albumId, drivePeekNewsCount({ newRemoteCount }));
   // Band layout (order + version folders) on every open — inherit, never wipe remote.
   await pullAlbumLayout(albumId).catch(() => undefined);
   if (newRemoteCount > 0 && options?.autoImportNews !== false) {
     void autoImportDriveAlbumNews(albumId).catch(() => undefined);
   }
   return { newRemoteCount, changedTrackIds };
+  } finally {
+    peekProgress.endAlbumSync();
+  }
 }
 
 function countDriveImportJobs(
@@ -752,6 +790,11 @@ async function syncOneDriveAlbum(
   let versioned = 0;
   let notesPulled = 0;
 
+  const albumProgress = useDownloadProgressStore.getState();
+  albumProgress.beginAlbumSync(album.id, Math.max(audios.length, 1));
+  let listingDone = 0;
+
+  try {
   for (const remote of audios) {
     if (!isCloudSyncUserActive(expectedUserId)) {
       sync.finish({ lastSyncedAt: Date.now(), message: null });
@@ -759,6 +802,8 @@ async function syncOneDriveAlbum(
     }
     throwIfDownloadPaused();
     if (remoteIsClaimed(importedRemotes, remote)) {
+      listingDone += 1;
+      albumProgress.setAlbumSyncPhase(album.id, 'listing', listingDone, audios.length);
       continue;
     }
     const existing = findBestLocalForRemote(locals, remote, audios);
@@ -791,6 +836,8 @@ async function syncOneDriveAlbum(
         added += 1;
       }
       claimRemote(importedRemotes, remote);
+      listingDone += 1;
+      albumProgress.setAlbumSyncPhase(album.id, 'listing', listingDone, audios.length);
       continue;
     }
 
@@ -817,13 +864,18 @@ async function syncOneDriveAlbum(
       } else if (existing.downloadedAt == null) {
         softConfirmMatchingLocalBytes(existing, remote);
       }
+      listingDone += 1;
+      albumProgress.setAlbumSyncPhase(album.id, 'listing', listingDone, audios.length);
       continue;
     }
     // Mark, then download in background (also when this track is playing).
     store.markTrackNeedsUpdate(existing.id, metaFrom(remote));
     versioned += 1;
+    listingDone += 1;
+    albumProgress.setAlbumSyncPhase(album.id, 'listing', listingDone, audios.length);
   }
 
+  albumProgress.setAlbumSyncPhase(album.id, 'order');
   await healAndRemoveLooseDuplicateAlbumRows(album.id);
   useLibraryStore.getState().refreshAlbumTrackOrder(album.id);
 
@@ -1013,6 +1065,9 @@ async function syncOneDriveAlbum(
   await finishAlbumDriveAudioSync(album.id);
 
   return { added, removed, versioned, notesPulled, needsFolderLink: false, aborted: false };
+  } finally {
+    albumProgress.endAlbumSync();
+  }
 }
 
 /** Sync a single Drive album (Aggiorna). Skips device sync and other albums. */

@@ -5,6 +5,15 @@ import { folderDownloadPercent } from '../domain/downloadProgress';
 
 export type DownloadProgressMode = 'idle' | 'collection' | 'import';
 
+export type AlbumSyncPhase = 'listing' | 'order' | 'bytes';
+
+export type AlbumSyncProgress = {
+  albumId: string;
+  phase: AlbumSyncPhase;
+  done: number;
+  total: number;
+};
+
 export type DownloadProgressState = {
   active: boolean;
   mode: DownloadProgressMode;
@@ -15,6 +24,8 @@ export type DownloadProgressState = {
   queueIds: string[];
   pauseRequested: boolean;
   driveNewsById: Record<string, number>;
+  /** Drive album pass: freeze list UI until endAlbumSync. */
+  albumSync: AlbumSyncProgress | null;
 };
 
 type DownloadProgressActions = {
@@ -26,6 +37,14 @@ type DownloadProgressActions = {
   clearPauseRequested: () => void;
   setCurrentCancel: (cancel: (() => void) | null) => void;
   setDriveNews: (albumId: string, count: number) => void;
+  beginAlbumSync: (albumId: string, total: number) => void;
+  setAlbumSyncPhase: (
+    albumId: string,
+    phase: AlbumSyncPhase,
+    done?: number,
+    total?: number,
+  ) => void;
+  endAlbumSync: () => void;
   end: () => void;
 };
 
@@ -60,6 +79,7 @@ export const useDownloadProgressStore = create<DownloadProgressState & DownloadP
     queueIds: [],
     pauseRequested: false,
     driveNewsById: {},
+    albumSync: null,
 
     begin(total) {
       currentCancel = null;
@@ -122,6 +142,36 @@ export const useDownloadProgressStore = create<DownloadProgressState & DownloadP
       set((state) => ({
         driveNewsById: { ...state.driveNewsById, [albumId]: Math.max(0, count) },
       }));
+    },
+
+    beginAlbumSync(albumId, total) {
+      set({
+        albumSync: {
+          albumId,
+          phase: 'listing',
+          done: 0,
+          total: Math.max(1, total),
+        },
+      });
+    },
+
+    setAlbumSyncPhase(albumId, phase, done = 0, total) {
+      const current = get().albumSync;
+      if (!current || current.albumId !== albumId) {
+        return;
+      }
+      set({
+        albumSync: {
+          albumId,
+          phase,
+          done,
+          total: total ?? current.total,
+        },
+      });
+    },
+
+    endAlbumSync() {
+      set({ albumSync: null });
     },
 
     end() {

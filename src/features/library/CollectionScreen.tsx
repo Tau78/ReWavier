@@ -22,6 +22,7 @@ import {
 } from '../../cloud/syncEngine';
 import { DRIVE_SLOW_MESSAGE, isDriveSlowError } from '../../domain/albumRefresh';
 import { canWriteWithRole, folderRoleLine, roleOfAlbum } from '../../domain/folderRole';
+import { albumSyncProgressLabel } from '../../domain/albumSyncProgress';
 import { orderedAlbumItemIds } from '../../domain/albumOrder';
 import { playableAlbumTrackIds, versionFolderById, type AlbumListReorderItem } from '../../domain/albumVersions';
 import { isDownloaded } from '../../domain/audioFormats';
@@ -182,6 +183,21 @@ export function CollectionScreen() {
   const markersByTrackId = useLibraryStore((s) => s.markersByTrackId);
   const allTracks = useLibraryStore((s) => s.tracks);
   const downloadingIds = useLibraryStore((s) => s.downloadingIds);
+  const albumSync = useDownloadProgressStore((s) => s.albumSync);
+  const [frozenAlbumTrackIds, setFrozenAlbumTrackIds] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (kind === 'album' && albumSync?.albumId === id) {
+      setFrozenAlbumTrackIds((current) => {
+        if (current) {
+          return current;
+        }
+        const live = albums.find((item) => item.id === id);
+        return live?.trackIds ? [...live.trackIds] : null;
+      });
+      return;
+    }
+    setFrozenAlbumTrackIds(null);
+  }, [albumSync?.albumId, id, kind, albums]);
   const tracks = useMemo(
     () => useLibraryStore.getState().tracksIn(kind, id),
     [kind, id, folders, albums, playlists, smartPlaylists, markersByTrackId, allTracks],
@@ -206,6 +222,15 @@ export function CollectionScreen() {
   const [dragging, setDragging] = useState(false);
   const [openVersionIds, setOpenVersionIds] = useState<Record<string, boolean>>({});
   const album = kind === 'album' ? albums.find((item) => item.id === id) : undefined;
+  const albumForList = useMemo(() => {
+    if (!album) {
+      return undefined;
+    }
+    if (kind === 'album' && albumSync?.albumId === id && frozenAlbumTrackIds) {
+      return { ...album, trackIds: frozenAlbumTrackIds };
+    }
+    return album;
+  }, [album, albumSync?.albumId, id, kind, frozenAlbumTrackIds]);
   const albumWritable = canWriteWithRole(roleOfAlbum(album));
   const canReorder = kind !== 'smart' && albumWritable;
   const isDriveAlbum = album?.origin === 'drive';
@@ -316,11 +341,15 @@ export function CollectionScreen() {
   }, [tracks, syncStatus]);
   const listItems = useMemo<ListItem[]>(
     () =>
-      album
-        ? albumListItems(album, displayTracks, openVersionIds)
+      albumForList
+        ? albumListItems(albumForList, displayTracks, openVersionIds)
         : displayTracks.map((track) => ({ id: track.id, type: 'track' as const, track })),
-    [album, displayTracks, openVersionIds],
+    [albumForList, displayTracks, openVersionIds],
   );
+  const albumSyncLabel =
+    kind === 'album' && albumSync?.albumId === id
+      ? albumSyncProgressLabel(albumSync.phase, albumSync.done, albumSync.total)
+      : null;
   const listItemsRef = useRef(listItems);
   listItemsRef.current = listItems;
   const trackIds = useMemo(
@@ -737,7 +766,7 @@ export function CollectionScreen() {
               </Pressable>
             ) : null}
             <Text style={styles.toolbarMeta} numberOfLines={1}>
-              {albumListMeta(album, tracks.length)}
+              {albumSyncLabel ?? albumListMeta(album, tracks.length)}
             </Text>
             <Pressable
               onPress={() => setShowAlbumInfo((open) => !open)}

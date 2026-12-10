@@ -123,6 +123,10 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         body: 'Apri l’album: la lista non salta più a ogni brano. Aggiorna non si ferma se tocchi di nuovo il tasto. Un mix nuovo su Drive si scarica anche mentre ascolti.',
       },
       {
+        title: 'Drive in automatico',
+        body: 'Riapri l’app o resti dentro: gli album su Drive si controllano da soli. Sotto il titolo vedi quanti brani mancano, senza la lista che balla.',
+      },
+      {
         title: 'Trascina più chiaro',
         body: 'Nell’album, se sposti un brano vedi “Sposta qui”. Sopra un altro: “Crea cartella”. Sopra una cartella (anche chiusa): “Metti nella cartella”. Due cartelle: “Unisci cartelle”.',
       },
