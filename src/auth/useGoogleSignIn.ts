@@ -64,17 +64,14 @@ function validClientId(value?: string): string | undefined {
   return CLIENT_ID_RE.test(trimmed) ? trimmed : undefined;
 }
 
+/** Dev/Expo Go only — never baked into store builds (see app.config.js). */
 function readGoogleClientSecrets(): { desktop?: string; web?: string } {
-  const extra = (Constants.expoConfig?.extra ?? {}) as {
-    googleWebClientSecret?: string;
-    googleDesktopClientSecret?: string;
-  };
+  if (!__DEV__ && Constants.appOwnership !== 'expo') {
+    return {};
+  }
   return {
-    desktop:
-      extra.googleDesktopClientSecret?.trim() ||
-      process.env.GOOGLE_DESKTOP_CLIENT_SECRET?.trim() ||
-      undefined,
-    web: extra.googleWebClientSecret?.trim() || process.env.GOOGLE_WEB_CLIENT_SECRET?.trim() || undefined,
+    desktop: process.env.GOOGLE_DESKTOP_CLIENT_SECRET?.trim() || undefined,
+    web: process.env.GOOGLE_WEB_CLIENT_SECRET?.trim() || undefined,
   };
 }
 

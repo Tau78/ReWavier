@@ -52,10 +52,6 @@ async function refreshAccess(auth: GoogleAuth): Promise<GoogleAuth> {
   if (!auth.refreshToken || !auth.clientId) {
     throw new Error('Sessione Google scaduta. Accedi di nuovo con Google.');
   }
-  const extra = (Constants.expoConfig?.extra ?? {}) as {
-    googleDesktopClientSecret?: string;
-    googleWebClientSecret?: string;
-  };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TOKEN_REFRESH_TIMEOUT_MS);
   let response: Response;
@@ -72,10 +68,13 @@ async function refreshAccess(auth: GoogleAuth): Promise<GoogleAuth> {
         signal: controller.signal,
       });
     } else {
-      const secret = googleClientSecretForExchange(auth.clientId, {
-        desktop: extra.googleDesktopClientSecret,
-        web: extra.googleWebClientSecret,
-      });
+      const secret =
+        __DEV__ || Constants.appOwnership === 'expo'
+          ? googleClientSecretForExchange(auth.clientId, {
+              desktop: process.env.GOOGLE_DESKTOP_CLIENT_SECRET?.trim(),
+              web: process.env.GOOGLE_WEB_CLIENT_SECRET?.trim(),
+            })
+          : undefined;
       const body = new URLSearchParams({
         client_id: auth.clientId,
         grant_type: 'refresh_token',
