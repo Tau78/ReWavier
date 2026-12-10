@@ -184,9 +184,15 @@ export type LibraryActions = {
   addTrackToFolder: (trackId: string, folderId: string) => 'added' | 'exists';
   importBundles: (
     bundles: ImportedBundle[],
-    dest?: { folderId?: string | null; albumId?: string },
+    dest?: { folderId?: string | null; albumId?: string; deferSort?: boolean },
   ) => void;
-  addTracksToAlbum: (albumId: string, trackIds: string[]) => void;
+  addTracksToAlbum: (
+    albumId: string,
+    trackIds: string[],
+    options?: { deferSort?: boolean },
+  ) => void;
+  /** One A→Z pass after Drive listing — avoids list jumping while rows import. */
+  refreshAlbumTrackOrder: (albumId: string) => void;
   replaceTrackFile: (trackId: string, fileUri: string, keepMarkerIds: string[]) => void;
   downloadTrack: (trackId: string, options?: { replace?: boolean; quiet?: boolean }) => Promise<void>;
   removeDownload: (trackId: string) => Promise<void>;
@@ -1465,6 +1471,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     }
     const folderId = dest.folderId ?? null;
     const albumId = dest.albumId;
+    const deferSort = dest.deferSort === true;
     const accepted: ImportedBundle[] = [];
     const upgrades: Track[] = [];
     const attachIds: string[] = [];
@@ -1529,9 +1536,10 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
               }
               return {
                 ...album,
-                trackIds: albumHasCustomOrder(album)
-                  ? album.trackIds
-                  : orderedAlbumItemIds(album, collapsed.tracks),
+                trackIds:
+                  deferSort || albumHasCustomOrder(album)
+                    ? album.trackIds
+                    : orderedAlbumItemIds(album, collapsed.tracks),
               };
             });
       return {
@@ -1553,29 +1561,46 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     }
   },
 
-  addTracksToAlbum(albumId, trackIds) {
+  addTracksToAlbum(albumId, trackIds, options) {
+    const deferSort = options?.deferSort === true;
     set((state) => ({
       albums: state.albums.map((album) => {
         if (album.id !== albumId) {
           return album;
         }
         const already = new Set(flattenAlbumTrackIds(album));
-        const merged = [
-          ...album.trackIds,
-          ...trackIds.filter((id) => !already.has(id) && !album.trackIds.includes(id)),
-        ];
+        const appended = trackIds.filter((id) => !already.has(id) && !album.trackIds.includes(id));
+        if (appended.length === 0) {
+          return album;
+        }
+        const merged = [...album.trackIds, ...appended];
         return {
           ...album,
-          trackIds: albumHasCustomOrder(album)
-            ? merged
-            : orderedAlbumItemIds({ ...album, trackIds: merged }, state.tracks),
+          trackIds:
+            deferSort || albumHasCustomOrder(album)
+              ? merged
+              : orderedAlbumItemIds({ ...album, trackIds: merged }, state.tracks),
         };
       }),
     }));
     const album = get().albums.find((item) => item.id === albumId);
-    if (album && albumHasCustomOrder(album)) {
+    if (album && albumHasCustomOrder(album) && !deferSort) {
       shareAlbumLayout(albumId);
     }
+  },
+
+  refreshAlbumTrackOrder(albumId) {
+    set((state) => ({
+      albums: state.albums.map((album) => {
+        if (album.id !== albumId || albumHasCustomOrder(album)) {
+          return album;
+        }
+        return {
+          ...album,
+          trackIds: orderedAlbumItemIds(album, state.tracks),
+        };
+      }),
+    }));
   },
 
   replaceTrackFile(trackId, fileUri, keepMarkerIds) {
@@ -1847,9 +1872,23 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     }
     const { usePlayerStore } = await import('./playerStore');
     const playingId = usePlayerStore.getState().track.id;
-    // Never replace the file currently loaded in the player — that freezes playback.
-    const toFetch = playingId ? fetchable.filter((track) => track.id !== playingId) : fetchable;
-    const skippedPlaying = Boolean(playingId && fetchable.some((track) => track.id === playingId));
+    const playingPendingReplace = Boolean(
+      playingId &&
+        fetchable.some(
+          (track) => track.id === playingId && track.pendingRemoteUpdate === true,
+        ),
+    );
+    // Skip the playing row only for first-time cache — not for a Drive byte-replace.
+    const toFetch = playingPendingReplace
+      ? fetchable
+      : playingId
+        ? fetchable.filter((track) => track.id !== playingId)
+        : fetchable;
+    const skippedPlaying = Boolean(
+      playingId &&
+        fetchable.some((track) => track.id === playingId) &&
+        !playingPendingReplace,
+    );
     if (toFetch.length === 0) {
       if (reuseSession) {
         return 0;

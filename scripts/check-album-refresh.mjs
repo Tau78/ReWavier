@@ -32,12 +32,14 @@ assert.match(collection, /syncResult = await syncDriveAlbum\(id\)/);
 const engine = readFileSync(join(root, 'src/cloud/syncEngine.ts'), 'utf8');
 assert.match(engine, /runExclusiveAlbumWork/);
 assert.match(engine, /extras: false/);
-// Listing stays fast; Aggiorna then awaits extras so the alert can report notes.
+// Listing finishes first; sidecars/notes extras run without blocking the spinner.
 assert.match(engine, /runSyncDriveAlbumExtras/);
-assert.match(engine, /notesFromExtras = await runExclusiveAlbumWork/);
+assert.match(engine, /void runExclusiveAlbumWork\(albumId, \(\) => runSyncDriveAlbumExtras/);
+assert.match(engine, /refreshAlbumTrackOrder/);
+assert.match(collection, /albumRefreshBusy && !collectionBusy/);
 assert.doesNotMatch(
-  engine,
-  /void runExclusiveAlbumWork\(albumId, \(\) => runSyncDriveAlbumExtras/,
+  collection,
+  /albumRefreshBusy[\s\S]{0,120}requestPause/,
 );
 assert.doesNotMatch(engine, /const prev = cloudSyncJob;\s*\n\s*let outcome/);
 
