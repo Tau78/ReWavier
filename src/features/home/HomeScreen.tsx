@@ -586,6 +586,10 @@ export function HomeScreen() {
               navigation.navigate('SyncReview');
               return;
             }
+            if (needsFileRefresh) {
+              navigation.navigate('Settings');
+              return;
+            }
             if (needsFolderLink) {
               navigation.navigate('DriveFolder', {});
               return;

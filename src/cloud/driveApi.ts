@@ -11,7 +11,8 @@ import { DownloadPausedError, isDownloadPausedError } from '../domain/collection
 import { ensureParentDirAsync, toFileUri } from '../files/fsSafe';
 import { throwIfDownloadPaused, useDownloadProgressStore } from '../store/downloadProgressStore';
 
-import { googleTokenHasDriveScope } from '../auth/googleAuthResult';
+import { googleTokenCanListSharedDrives, googleTokenHasDriveScope } from '../auth/googleAuthResult';
+import { flagDriveReconnectNeeded } from './driveAuthHealth';
 import { getValidGoogleAccessToken, loadGoogleAuth } from '../auth/googleToken';
 import { inboxDirectory } from '../files/libraryPaths';
 import { folderBelongsOnSharedTab, parseDriveFolderLink } from './driveFolderLink';
@@ -86,6 +87,16 @@ function driveErrorMessage(status: number): string {
   return 'Drive non ha aperto le cartelle. Riprova tra poco.';
 }
 
+function throwDriveHttpError(status: number, kind: 'json' | 'media' = 'json'): never {
+  if (status === 401 || status === 403) {
+    flagDriveReconnectNeeded();
+  }
+  if (kind === 'media') {
+    throw mediaDownloadError(status);
+  }
+  throw new Error(driveErrorMessage(status));
+}
+
 /** Parse Drive JSON after HTTP ok. Never throws SyntaxError — sync/import can catch this. */
 async function safeJsonParse<T>(response: Response, context: string): Promise<T> {
   const raw = (await response.text()).trim();
@@ -139,7 +150,7 @@ async function driveGet<T>(path: string): Promise<T> {
     response = await call(await getValidGoogleAccessToken(true));
   }
   if (!response.ok) {
-    throw new Error(driveErrorMessage(response.status));
+    throwDriveHttpError(response.status);
   }
   return safeJsonParse<T>(response, `GET ${path}`);
 }
@@ -150,9 +161,11 @@ export async function hasDriveToken(): Promise<boolean> {
     return false;
   }
   if (!auth.scope) {
-    return true;
+    return false;
   }
-  return googleTokenHasDriveScope(auth.scope);
+  return (
+    googleTokenHasDriveScope(auth.scope) && googleTokenCanListSharedDrives(auth.scope)
+  );
 }
 
 function nameContainsFilter(query?: string): string {
@@ -239,7 +252,7 @@ async function driveGetText(path: string): Promise<string> {
     response = await call(await getValidGoogleAccessToken(true));
   }
   if (!response.ok) {
-    throw new Error(driveErrorMessage(response.status));
+    throwDriveHttpError(response.status);
   }
   return (await response.text()).trim();
 }
@@ -629,7 +642,7 @@ export async function createDriveFolder(name: string, parentId?: string): Promis
     response = await call(await getValidGoogleAccessToken(true));
   }
   if (!response.ok) {
-    throw new Error(driveErrorMessage(response.status));
+    throwDriveHttpError(response.status);
   }
   return safeJsonParse<DriveFile>(response, 'createFolder');
 }
@@ -925,7 +938,7 @@ async function downloadDriveFileOnce(
   }
   throwIfDownloadPaused();
   if (!response.ok) {
-    throw mediaDownloadError(response.status);
+    throwDriveHttpError(response.status, 'media');
   }
 
   onProgress?.(0.15);
@@ -1021,9 +1034,11 @@ export async function uploadDriveFile(params: {
     },
   );
   if (init.status === 401) {
+    flagDriveReconnectNeeded();
     throw new Error('Sessione Google scaduta. Accedi di nuovo con Google.');
   }
   if (init.status === 403) {
+    flagDriveReconnectNeeded();
     throw new Error('Ricollega Google per caricare sulla cartella Drive.');
   }
   if (!init.ok) {
@@ -1066,9 +1081,11 @@ export async function updateDriveFileMedia(
     },
   );
   if (result.status === 401) {
+    flagDriveReconnectNeeded();
     throw new Error('Sessione Google scaduta. Accedi di nuovo con Google.');
   }
   if (result.status === 403) {
+    flagDriveReconnectNeeded();
     throw new Error('Ricollega Google per aggiornare il file su Drive.');
   }
   if (result.status < 200 || result.status >= 300) {
@@ -1100,7 +1117,7 @@ export async function renameDriveFile(fileId: string, name: string): Promise<Dri
     response = await call(await getValidGoogleAccessToken(true));
   }
   if (!response.ok) {
-    throw new Error(driveErrorMessage(response.status));
+    throwDriveHttpError(response.status);
   }
   return safeJsonParse<DriveFile>(response, 'rename');
 }
