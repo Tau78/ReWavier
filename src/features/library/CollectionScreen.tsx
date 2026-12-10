@@ -270,7 +270,9 @@ export function CollectionScreen() {
     useCallback(() => {
       if (isDriveAlbum) {
         void refreshAlbumDriveRole(id);
-        void refreshFromDrive();
+        if (!albumRefreshJobRef.current) {
+          void refreshFromDrive();
+        }
         // Resume any replace left pending (e.g. after pause or a previous build).
         const pendingIds = useLibraryStore
           .getState()
@@ -436,9 +438,6 @@ export function CollectionScreen() {
         if (useDownloadProgressStore.getState().pauseRequested) {
           return;
         }
-        if (mountedRef.current) {
-          setAlbumRefreshBusy(false);
-        }
         const playingId = usePlayerStore.getState().track.id;
         const inAlbum = new Set(
           useLibraryStore
@@ -549,7 +548,6 @@ export function CollectionScreen() {
       return;
     }
     if (albumRefreshBusy || albumRefreshJobRef.current) {
-      useDownloadProgressStore.getState().requestPause();
       return;
     }
     if (isDriveAlbum) {
@@ -638,9 +636,7 @@ export function CollectionScreen() {
               visual={downloadVisual}
               busy={downloadButtonBusy}
               busyLabel={
-                albumRefreshBusy && !collectionBusy
-                  ? 'Tocca per annullare'
-                  : 'Download in corso'
+                albumRefreshBusy && !collectionBusy ? 'Aggiornamento in corso' : 'Download in corso'
               }
               idleLabel={downloadLabel}
               onPress={startCollectionDownload}

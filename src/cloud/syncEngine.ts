@@ -325,7 +325,7 @@ export async function applyQuietAlbumDownloads(albumId: string): Promise<number>
   const playingId = usePlayerStore.getState().track.id;
   const store = useLibraryStore.getState();
   const candidates = store.tracksIn('album', albumId).filter((track) => {
-    if (track.id === playingId) {
+    if (track.id === playingId && track.pendingRemoteUpdate !== true) {
       return false;
     }
     if (store.downloadingIds[track.id] != null) {
@@ -783,7 +783,7 @@ async function syncOneDriveAlbum(
             markers: [],
           },
         ],
-        { albumId: album.id },
+        { albumId: album.id, deferSort: true },
       );
       locals = albumLocalTracks(album.id, treeFolderIds);
       const idsAfter = albumTrackIdSet(album.id);
@@ -795,7 +795,7 @@ async function syncOneDriveAlbum(
     }
 
     if (!onAlbum.has(existing.id)) {
-      store.addTracksToAlbum(album.id, [existing.id]);
+      store.addTracksToAlbum(album.id, [existing.id], { deferSort: true });
       added += 1;
     }
     claimRemote(importedRemotes, remote);
@@ -825,6 +825,7 @@ async function syncOneDriveAlbum(
   }
 
   await healAndRemoveLooseDuplicateAlbumRows(album.id);
+  useLibraryStore.getState().refreshAlbumTrackOrder(album.id);
 
   // Incomplete Drive view: never surplus-delete.
   // Truncated pages, OR empty remote list while locals exist (flaky Shared Drive /
@@ -1038,13 +1039,24 @@ export async function syncDriveAlbum(albumId: string): Promise<SyncDriveAlbumRes
   if (outcome.skipped) {
     return outcome;
   }
-  let notesFromExtras = 0;
-  try {
-    notesFromExtras = await runExclusiveAlbumWork(albumId, () => runSyncDriveAlbumExtras(albumId));
-  } catch {
-    // Listing already applied; notes may still arrive on the next Aggiorna.
-  }
-  return { ...outcome, notesPulled: outcome.notesPulled + notesFromExtras };
+  void runExclusiveAlbumWork(albumId, () => runSyncDriveAlbumExtras(albumId))
+    .then((notesFromExtras) => {
+      if (notesFromExtras > 0) {
+        const banner = useSyncStore.getState();
+        if (banner.status === 'idle') {
+          banner.finish({
+            lastSyncedAt: Date.now(),
+            notesPulled: notesFromExtras,
+            message:
+              notesFromExtras === 1
+                ? '1 appunto nuovo dai compagni.'
+                : `${notesFromExtras} appunti nuovi dai compagni.`,
+          });
+        }
+      }
+    })
+    .catch(() => undefined);
+  return outcome;
 }
 
 async function runSyncDriveAlbumExtras(albumId: string): Promise<number> {
