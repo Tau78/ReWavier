@@ -294,6 +294,10 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         title: 'Una riga per brano',
         body: 'Se nella cartella Drive compare due volte lo stesso brano, in lista ne vedi uno solo. Aggiorna sistema da solo l’album.',
       },
+      {
+        title: 'Condividi un brano',
+        body: 'Nel menu ⋯ di un brano tocca Condividi: scegli Mail, File o un’altra app. Serve che il brano sia già sul telefono.',
+      },
     ],
   },
 ];

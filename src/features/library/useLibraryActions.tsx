@@ -13,6 +13,7 @@ import { hasDriveToken } from '../../cloud/driveApi';
 import { applyPendingRemoteAudioUpdates, peekDriveAlbum } from '../../cloud/syncEngine';
 import { pickAndSaveAlbumArtwork, pickAndSaveArtwork } from '../../files/albumArtwork';
 import { pickAndImportAudio, shareSidecar } from '../../files/libraryFiles';
+import { shareTrackAudio } from '../../files/shareTrackAudio';
 import type { RootStackParamList } from '../../navigation/types';
 import { albumRoleForTrack, useLibraryStore } from '../../store/libraryStore';
 import { useSessionStore } from '../../store/sessionStore';
@@ -241,6 +242,17 @@ export function useLibraryActions(
     {
       label: 'Sposta in playlist',
       onPress: () => setMover({ type: 'track', id: track.id }),
+    },
+    {
+      label: 'Condividi',
+      onPress: () => {
+        void shareTrackAudio(track).catch((error: unknown) => {
+          Alert.alert(
+            'Condivisione',
+            error instanceof Error ? error.message : 'Non riesco ad aprire il menu di condivisione.',
+          );
+        });
+      },
     },
     {
       label: 'Esporta marker',
@@ -887,10 +899,10 @@ export function useLibraryActions(
       ]);
     },
     shareTrack: (track: Track) => {
-        void shareSidecar(track, markersByTrackId[track.id] ?? [], sidecarSlug()).catch((error: unknown) => {
+      void shareTrackAudio(track).catch((error: unknown) => {
         Alert.alert(
           'Condivisione',
-          error instanceof Error ? error.message : 'Non riesco ad aprire il foglio di share',
+          error instanceof Error ? error.message : 'Non riesco ad aprire il menu di condivisione.',
         );
       });
     },
