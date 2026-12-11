@@ -61,7 +61,7 @@ module.exports = {
       googleExpoIosClientId: expoIosClientId,
       googleAndroidClientId: androidClientId,
       googleWebClientId: webClientId,
-      googleDesktopClientSecret: (process.env.GOOGLE_DESKTOP_CLIENT_SECRET || '').trim(),
+      /** OAuth client secrets must never ship in extra (OTA manifest is public). Android Desktop uses oauth-exchange.php. */
       iosBuildNumber: appJson.expo.ios?.buildNumber ?? '',
     },
     ios: {

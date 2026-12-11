@@ -362,6 +362,11 @@ assert.equal(googleClientSecretForExchange(iosId, { desktop: 'desk', web: 'web' 
 const require = createRequire(import.meta.url);
 const appConfig = require('../app.config.js');
 assert.equal(appConfig.expo.extra.googleWebClientId, WEB_GOOGLE_CLIENT_ID);
+assert.equal(
+  appConfig.expo.extra.googleDesktopClientSecret ?? '',
+  '',
+  'googleDesktopClientSecret must not ship in expo.extra (OTA manifest is public)',
+);
 const androidFilters = JSON.stringify(appConfig.expo.android.intentFilters ?? []);
 assert.match(androidFilters, /rewavier/);
 assert.match(
